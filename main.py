@@ -41,9 +41,18 @@ from alarm_service import AlarmManager
 from alarm_dialog import Visual3DAlarmDialog
 from alarm_manager_dialog import AlarmManagerDialog
 from workday_cairn import CarriedStoneWidget, WorkdayCairnManager
+from pet_interactive_ai import (
+    COOP_HOBBY_CATALOG,
+    DUAL_SPORTS_CATALOG,
+    SNACK_CATALOG,
+    CarriedFolderWidget,
+    DesktopSnackWidget,
+    PetContextualDialogueEngine,
+    SportsBallOverlayWidget,
+)
 
 # Configure Chromium flags BEFORE importing QtWebEngineWidgets / creating QApplication
-# Ensures zero white flash on startup, PyInstaller compatibility, and unrestricted local GLB asset loading.
+# Caps V8 heap & renderer count while preserving GPU shader disk cache and normal desktop compositing.
 _CHROMIUM_FLAGS = (
     "--no-sandbox "
     "--default-background-color=00000000 "
@@ -51,8 +60,9 @@ _CHROMIUM_FLAGS = (
     "--autoplay-policy=no-user-gesture-required "
     "--disable-features=Translate "
     "--enable-gpu-rasterization "
-    "--disable-background-timer-throttling "
-    "--disable-renderer-backgrounding"
+    "--renderer-process-limit=3 "
+    "--js-flags=--max-old-space-size=192 "
+    "--disable-extensions"
 )
 os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", _CHROMIUM_FLAGS)
 
@@ -383,15 +393,19 @@ class LocalAssetServer:
 # =============================================================================
 # 2. Local LLM Configuration, JSON Parser & Asynchronous QThread Worker
 # =============================================================================
+RAON_DEFAULT_URL = "https://raon-api.krafton.ai/v1/chat/completions"
+RAON_DEFAULT_MODEL = "raon-1-mini"
+RAON_DEFAULT_API_KEY = "gw_mLW93ZFm17GzXahChd0sYbDLErf9_lfrRKKG5n0LXu8"
+_LEGACY_LLM_URLS = {"", "http://localhost:8080/v1/chat/completions"}
+
+
 @dataclass
 class LLMConfig:
-    api_url: str = os.environ.get(
-        "PPONG_LLM_URL", "http://localhost:8080/v1/chat/completions"
-    )
-    model: str = os.environ.get("PPONG_LLM_MODEL", "local-model")
-    api_key: str = os.environ.get("PPONG_LLM_API_KEY", "sk-local")
+    api_url: str = os.environ.get("PPONG_LLM_URL", RAON_DEFAULT_URL)
+    model: str = os.environ.get("PPONG_LLM_MODEL", RAON_DEFAULT_MODEL)
+    api_key: str = os.environ.get("PPONG_LLM_API_KEY", RAON_DEFAULT_API_KEY)
     temperature: float = 0.7
-    max_tokens: int = 260
+    max_tokens: int = 1024
     timeout_sec: int = 45
     auto_ollama_fallback: bool = True
 
@@ -400,7 +414,8 @@ class LLMConfig:
 class PetPreferences:
     """User preferences saved and loaded automatically from pet_config.json."""
 
-    scale_factor: float = 0.10
+    scale_factor: float = 0.20
+    scale_user_set: bool = False
     always_on_top: bool = True
     intermittent_gaze: bool = True
     meadow_trail: bool = True
@@ -414,9 +429,9 @@ class PetPreferences:
     enable_pc_clean: bool = True
     enable_workday_cairn: bool = True
     auto_start_windows: bool = True
-    llm_url: str = os.environ.get("PPONG_LLM_URL", "http://localhost:8080/v1/chat/completions")
-    llm_model: str = os.environ.get("PPONG_LLM_MODEL", "local-model")
-    llm_api_key: str = os.environ.get("PPONG_LLM_API_KEY", "sk-local")
+    llm_url: str = os.environ.get("PPONG_LLM_URL", RAON_DEFAULT_URL)
+    llm_model: str = os.environ.get("PPONG_LLM_MODEL", RAON_DEFAULT_MODEL)
+    llm_api_key: str = os.environ.get("PPONG_LLM_API_KEY", RAON_DEFAULT_API_KEY)
 
     @staticmethod
     def config_path_for(char_id: str = "ppong") -> Path:
@@ -433,8 +448,23 @@ class PetPreferences:
         if cfg_path.exists():
             try:
                 data = json.loads(cfg_path.read_text(encoding="utf-8"))
+                raw_scale = float(data.get("scale_factor", 0.20))
+                scale_user_set = bool(data.get("scale_user_set", False))
+                if not scale_user_set and abs(raw_scale - 0.10) < 0.005:
+                    raw_scale = 0.20
+                raw_scale = round(max(0.10, min(1.80, raw_scale)), 2)
+                raw_url = str(data.get("llm_url", "") or "").strip()
+                raw_model = str(data.get("llm_model", "") or "").strip()
+                raw_key = str(data.get("llm_api_key", "") or "").strip()
+                if raw_url in _LEGACY_LLM_URLS:
+                    raw_url = os.environ.get("PPONG_LLM_URL", RAON_DEFAULT_URL)
+                if raw_model in ("", "local-model"):
+                    raw_model = os.environ.get("PPONG_LLM_MODEL", RAON_DEFAULT_MODEL)
+                if raw_key in ("", "sk-local"):
+                    raw_key = os.environ.get("PPONG_LLM_API_KEY", RAON_DEFAULT_API_KEY)
                 return cls(
-                    scale_factor=0.10,
+                    scale_factor=raw_scale,
+                    scale_user_set=scale_user_set,
                     always_on_top=bool(data.get("always_on_top", True)),
                     intermittent_gaze=bool(data.get("intermittent_gaze", True)),
                     meadow_trail=bool(data.get("meadow_trail", True)),
@@ -448,9 +478,9 @@ class PetPreferences:
                     enable_pc_clean=bool(data.get("enable_pc_clean", True)),
                     enable_workday_cairn=bool(data.get("enable_workday_cairn", True)),
                     auto_start_windows=bool(data.get("auto_start_windows", True)),
-                    llm_url=str(data.get("llm_url", os.environ.get("PPONG_LLM_URL", "http://localhost:8080/v1/chat/completions"))),
-                    llm_model=str(data.get("llm_model", os.environ.get("PPONG_LLM_MODEL", "local-model"))),
-                    llm_api_key=str(data.get("llm_api_key", os.environ.get("PPONG_LLM_API_KEY", "sk-local"))),
+                    llm_url=raw_url,
+                    llm_model=raw_model,
+                    llm_api_key=raw_key,
                 )
             except Exception as e:
                 sys.stderr.write(f"[Config] Error reading {cfg_path.name}: {e}\n")
@@ -461,6 +491,7 @@ class PetPreferences:
         try:
             data = {
                 "scale_factor": self.scale_factor,
+                "scale_user_set": self.scale_user_set,
                 "always_on_top": self.always_on_top,
                 "intermittent_gaze": self.intermittent_gaze,
                 "meadow_trail": self.meadow_trail,
@@ -658,35 +689,56 @@ class LLMWorker(QThread):
             pass
         return None
 
+    def _normalize_completions_url(self, url: str) -> str:
+        norm = (url or "").strip().rstrip("/")
+        if norm.endswith("raon-api.krafton.ai"):
+            return f"{norm}/v1/chat/completions"
+        if norm.endswith("/v1"):
+            return f"{norm}/chat/completions"
+        return norm
+
     def _call_completions(self, url: str, model: str) -> str:
+        target_url = self._normalize_completions_url(url)
         headers = {
             "Content-Type": "application/json",
             "Authorization": f"Bearer {self._config.api_key}",
+            "User-Agent": "Minipet/1.0",
         }
         base_payload = {
             "model": model,
             "messages": self._messages,
             "temperature": self._config.temperature,
-            "max_tokens": self._config.max_tokens,
+            "max_tokens": max(512, int(self._config.max_tokens)),
             "stream": False,
         }
 
         # Attempt structured JSON mode first; gracefully retry without response_format if unsupported
         payload_with_json = {**base_payload, "response_format": {"type": "json_object"}}
         try:
-            data = self._http_post_json(url, payload_with_json, headers, self._config.timeout_sec)
+            data = self._http_post_json(target_url, payload_with_json, headers, self._config.timeout_sec)
         except Exception as first_exc:
             err_str = str(first_exc)
             if "400" in err_str or "422" in err_str or "response_format" in err_str.lower():
-                data = self._http_post_json(url, base_payload, headers, self._config.timeout_sec)
+                data = self._http_post_json(target_url, base_payload, headers, self._config.timeout_sec)
             else:
                 raise
 
         choices = data.get("choices") or []
         if not choices:
-            raise ValueError("Empty choices returned from Local LLM.")
+            raise ValueError("Empty choices returned from LLM endpoint.")
         message = choices[0].get("message") or {}
-        return str(message.get("content") or "")
+        content = str(message.get("content") or "").strip()
+        if not content:
+            # Reasoning models (e.g. raon-1-mini) may exhaust max_tokens inside reasoning; retry once with larger budget.
+            retry_payload = {**base_payload, "max_tokens": max(2048, int(self._config.max_tokens) * 2)}
+            data_retry = self._http_post_json(target_url, retry_payload, headers, self._config.timeout_sec)
+            retry_choices = data_retry.get("choices") or []
+            if retry_choices:
+                message = retry_choices[0].get("message") or {}
+                content = str(message.get("content") or "").strip()
+            if not content:
+                content = str(message.get("reasoning") or message.get("reasoning_content") or "").strip()
+        return content
 
     def run(self) -> None:
         target_url = self._config.api_url
@@ -720,7 +772,9 @@ class LLMWorker(QThread):
 # =============================================================================
 class SpeechBubbleWidget(QWidget):
     """Independent top-level frameless 3D casual game speech bubble with concise text normalization,
-    exact bounding height (zero text clipping), and dual-pet non-overlapping avoidance."""
+    interactive context-aware quick-reply pills, exact bounding height, and dual-pet non-overlapping avoidance."""
+
+    reply_clicked = pyqtSignal(str, str)
 
     def __init__(self, host_pet: Optional[QWidget] = None) -> None:
         super().__init__(None)
@@ -733,33 +787,47 @@ class SpeechBubbleWidget(QWidget):
         self._tail_y = 28.0
         self._fading_out = False
         self._current_text = ""
-        self._bg_grad_top = QColor(17, 24, 39, 216)
-        self._bg_grad_bot = QColor(10, 15, 28, 228)
-        self._ink_color = QColor("#F8FAFC")
-        self._border_tint = QColor(255, 255, 255, 42)
+        self._interactive = False
+        self._pending_duration_ms = 3600
+        self._chip_buttons: list[QPushButton] = []
+        self._bg_grad_top = QColor(255, 253, 249, 248)
+        self._bg_grad_bot = QColor(247, 239, 228, 248)
+        self._ink_color = QColor("#2B201B")
+        self._border_tint = QColor(223, 203, 181, 235)
         self._last_backdrop_sample_time = 0.0
         self._explicit_backdrop_rgb: Optional[tuple[int, int, int]] = None
+        self._last_margins: Optional[tuple[int, int, int, int]] = None
 
         self._apply_window_flags(getattr(host_pet, "_always_on_top", True))
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setMouseTracking(True)
         self.setWindowOpacity(0.0)
 
         self._label = QLabel("", self)
         self._label.setWordWrap(True)
         self._label.setTextFormat(Qt.TextFormat.PlainText)
         self._label.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
-        init_font = QFont("Pretendard", 10, QFont.Weight.DemiBold)
+        init_font = QFont(GAME_DISPLAY_FONT_FAMILY, 12)
         init_font.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
         self._label.setFont(init_font)
         self._label.setStyleSheet(
-            "color: #F8FAFC; background: transparent; border: none; padding: 2px 2px 2px 8px; letter-spacing: -0.2px;"
+            "color: #2B201B; background: transparent; border: none; padding: 2px 2px 2px 10px; letter-spacing: 0px;"
         )
 
+        self._chip_container = QWidget(self)
+        self._chip_container.setStyleSheet("background: transparent; border: none;")
+        self._chip_layout = QHBoxLayout(self._chip_container)
+        self._chip_layout.setContentsMargins(6, 2, 2, 0)
+        self._chip_layout.setSpacing(5)
+        self._chip_container.hide()
+
         self._layout = QVBoxLayout(self)
-        self._layout.setContentsMargins(20, 12, 18, 12 + self._tail_height)
+        self._set_margins_cached(20, 12, 18, 12 + self._tail_height)
+        self._layout.setSpacing(5)
         self._layout.addWidget(self._label)
+        self._layout.addWidget(self._chip_container)
 
         self._fade_anim = QPropertyAnimation(self, b"windowOpacity", self)
         self._fade_anim.setDuration(160)
@@ -771,6 +839,34 @@ class SpeechBubbleWidget(QWidget):
         self._dismiss_timer.timeout.connect(self.fade_out)
 
         self.hide()
+
+    def is_interactive(self) -> bool:
+        return bool(self._interactive and self.isVisible())
+
+    def _set_interactive_mode(self, enabled: bool) -> None:
+        self._interactive = bool(enabled)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, not enabled)
+        try:
+            hwnd = int(self.winId())
+            user32 = ctypes.windll.user32
+            GWL_EXSTYLE = -20
+            WS_EX_LAYERED = 0x00080000
+            WS_EX_TRANSPARENT = 0x00000020
+            cur = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+            new_style = (cur & ~WS_EX_TRANSPARENT) if enabled else (cur | WS_EX_LAYERED | WS_EX_TRANSPARENT)
+            user32.SetWindowLongW(hwnd, GWL_EXSTYLE, new_style)
+        except Exception:
+            pass
+
+    def enterEvent(self, event) -> None:
+        if self._interactive:
+            self._dismiss_timer.stop()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        if self._interactive and self._pending_duration_ms > 0 and self.isVisible() and not self._fading_out:
+            self._dismiss_timer.start(max(2400, self._pending_duration_ms // 2))
+        super().leaveEvent(event)
 
     @staticmethod
     def _clean_concise_text(raw_text: str) -> str:
@@ -807,7 +903,6 @@ class SpeechBubbleWidget(QWidget):
         flags = (
             Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.Tool
-            | Qt.WindowType.WindowTransparentForInput
             | Qt.WindowType.WindowDoesNotAcceptFocus
         )
         if always_on_top:
@@ -820,9 +915,17 @@ class SpeechBubbleWidget(QWidget):
         if was_vis:
             self.show()
 
+    def _set_margins_cached(self, left: int, top: int, right: int, bottom: int) -> None:
+        margins = (left, top, right, bottom)
+        if self._last_margins != margins:
+            self._last_margins = margins
+            self._layout.setContentsMargins(left, top, right, bottom)
+
     def _current_avail(self) -> QRect:
         pet = self._host_pet
         if pet is not None:
+            if hasattr(pet, "_current_available_geometry"):
+                return pet._current_available_geometry()
             center = pet.frameGeometry().center()
             screen = QGuiApplication.screenAt(center) or QGuiApplication.primaryScreen()
         else:
@@ -833,9 +936,10 @@ class SpeechBubbleWidget(QWidget):
         pet = self._host_pet
         if pet is None:
             return (400, 400)
-        scale = float(getattr(pet, "_scale_factor", 0.10))
+        scale = float(getattr(pet, "_scale_factor", 0.20))
         live = getattr(pet, "_live_head_anchor", None)
-        if live is not None and not getattr(pet, "_in_battle_arena", False):
+        is_moving = getattr(pet, "_state", None) in LOCOMOTION_STATES
+        if live is not None and not is_moving and not getattr(pet, "_in_battle_arena", False):
             lx, ly = live
             lx_c = max(20, min(pet.width() - 20, int(lx)))
             ly_c = max(-40, min(pet.height(), int(ly)))
@@ -849,14 +953,14 @@ class SpeechBubbleWidget(QWidget):
             return
         pet = self._host_pet
         avail = self._current_avail()
-        scale = float(getattr(pet, "_scale_factor", 0.10))
+        scale = float(getattr(pet, "_scale_factor", 0.20))
         tail = self._tail_height
 
         if getattr(pet, "_in_battle_arena", False):
             self._anchor_mode = "arena"
             win_w = min(self._body_w, avail.width() - 24)
             win_h = self._body_h
-            self._layout.setContentsMargins(22, 12, 18, 12)
+            self._set_margins_cached(22, 12, 18, 12)
             x = avail.center().x() - win_w // 2
             y = avail.top() + 148
         else:
@@ -866,7 +970,7 @@ class SpeechBubbleWidget(QWidget):
             above_y = hy - 18 - win_h
             if above_y >= avail.top() + 8:
                 self._anchor_mode = "above"
-                self._layout.setContentsMargins(22, 12, 18, 12 + tail)
+                self._set_margins_cached(22, 12, 18, 12 + tail)
                 x = max(avail.left() + 8, min(avail.right() - win_w - 8, hx - win_w // 2))
                 y = min(avail.bottom() - win_h - 8, above_y)
                 self._tail_x = max(24.0, min(float(win_w - 24), float(hx - x)))
@@ -877,11 +981,11 @@ class SpeechBubbleWidget(QWidget):
                 right_x = hx + offset_x
                 if right_x + win_w <= avail.right() - 8:
                     self._anchor_mode = "right"
-                    self._layout.setContentsMargins(22 + tail, 12, 18, 12)
+                    self._set_margins_cached(22 + tail, 12, 18, 12)
                     x = right_x
                 else:
                     self._anchor_mode = "left"
-                    self._layout.setContentsMargins(22, 12, 18 + tail, 12)
+                    self._set_margins_cached(22, 12, 18 + tail, 12)
                     x = max(avail.left() + 8, hx - offset_x - win_w)
                 y = max(avail.top() + 8, min(avail.bottom() - win_h - 8, hy + 8))
                 self._tail_y = max(20.0, min(float(win_h - 20), float(hy + 20 - y)))
@@ -932,6 +1036,7 @@ class SpeechBubbleWidget(QWidget):
         duration_ms: Optional[int] = None,
         anchor_bottom_y: Optional[int] = None,
         scale_factor: Optional[float] = None,
+        replies: Optional[list[tuple[str, str]]] = None,
     ) -> int:
         # Immediately cancel any previous bubble timer/fade and replace cleanly (never stack behind!)
         self._dismiss_timer.stop()
@@ -941,6 +1046,8 @@ class SpeechBubbleWidget(QWidget):
         clean_text = self._clean_concise_text(text)
         pet = self._host_pet
         if pet is not None and getattr(pet, "_in_battle_arena", False):
+            self._set_interactive_mode(False)
+            self._chip_container.hide()
             self.hide()
             pet._run_js(
                 f"typeof window.showDefenseNotice === 'function' && "
@@ -948,46 +1055,86 @@ class SpeechBubbleWidget(QWidget):
             )
             return int(duration_ms or 3200)
 
+        # Rebuild optional interactive quick-reply pills
+        for btn in self._chip_buttons:
+            self._chip_layout.removeWidget(btn)
+            btn.deleteLater()
+        self._chip_buttons.clear()
+
+        chip_list = list(replies or [])[:3]
+        has_chips = len(chip_list) > 0
+        is_tree = getattr(pet, "char_id", "ppong") == "tree"
+        chip_accent = "#2E7D32" if is_tree else "#C85A32"
+        chip_hover = "#3B8754" if is_tree else "#DD7048"
+        for lbl_txt, intent_key in chip_list:
+            btn = QPushButton(lbl_txt, self._chip_container)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            btn.setStyleSheet(
+                f"QPushButton {{ background: #F4EBE0; color: #2E221D; "
+                f"border: 1.5px solid #DECBB6; border-radius: 12px; "
+                f"padding: 4px 10px; font-family: '{GAME_DISPLAY_FONT_FAMILY}', 'Pretendard', 'Malgun Gothic'; "
+                f"font-size: 13px; font-weight: 600; }}"
+                f"QPushButton:hover {{ background: {chip_hover}; color: #FFFFFF; border-color: {chip_accent}; }}"
+            )
+            btn.clicked.connect(lambda _chk=False, k=intent_key, l=lbl_txt: self.reply_clicked.emit(k, l))
+            self._chip_layout.addWidget(btn)
+            self._chip_buttons.append(btn)
+
+        if has_chips:
+            self._chip_container.show()
+            self._set_interactive_mode(True)
+        else:
+            self._chip_container.hide()
+            self._set_interactive_mode(False)
+
         self._current_text = clean_text
         self._label.setText(clean_text)
 
         if scale_factor is None:
-            scale_factor = float(getattr(pet, "_scale_factor", 0.10)) if pet is not None else 0.10
+            scale_factor = float(getattr(pet, "_scale_factor", 0.20)) if pet is not None else 0.20
 
         avail = self._current_avail()
-        max_w = min(324, avail.width() - 24)
+        max_w = min(430 if has_chips else 368, avail.width() - 24)
 
-        font = QFont("Pretendard")
-        font.setPointSizeF(9.8 if scale_factor < 0.35 else 10.3)
-        font.setWeight(QFont.Weight.DemiBold)
+        font = QFont(GAME_DISPLAY_FONT_FAMILY)
+        font.setPointSizeF(11.6 if scale_factor < 0.35 else 12.2)
         font.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
         self._label.setFont(font)
 
         fm = QFontMetrics(font)
         lines = clean_text.splitlines() or [clean_text]
-        longest_line_px = max((fm.horizontalAdvance(ln) for ln in lines), default=140)
-        body_w = max(176, min(max_w, longest_line_px + 56))
-        inner_w = body_w - 44
+        longest_line_px = max((fm.horizontalAdvance(ln) for ln in lines), default=150)
+        chip_min_w = 0
+        if has_chips:
+            cfm = QFontMetrics(QFont(GAME_DISPLAY_FONT_FAMILY, 10))
+            chip_min_w = sum(cfm.horizontalAdvance(lbl) + 32 for lbl, _ in chip_list) + 48
+        body_w = max(196, min(max_w, max(longest_line_px + 62, chip_min_w)))
+        inner_w = body_w - 46
 
         # Use QLabel.heightForWidth for exact multi-line + emoji height so top/bottom lines never clip!
         label_h = self._label.heightForWidth(inner_w)
         if label_h <= 0:
             text_rect = fm.boundingRect(
-                QRect(0, 0, inner_w, 400),
+                QRect(0, 0, inner_w, 420),
                 int(Qt.TextFlag.TextWordWrap | Qt.AlignmentFlag.AlignLeft),
                 clean_text,
             )
             label_h = text_rect.height()
-        body_h = max(46, min(164, label_h + 28))
+        extra_chip_h = 40 if has_chips else 0
+        body_h = max(52 + extra_chip_h, min(236, label_h + 34 + extra_chip_h))
 
         self._body_w = body_w
         self._body_h = body_h
+        self._last_geom_sig = None
         self.reposition()
         self._sample_backdrop_palette(force=True)
 
         self.setWindowOpacity(1.0)
         self.show()
         self.raise_()
+        if has_chips:
+            self._set_interactive_mode(True)
         self.update()
 
         # Also reposition partner bubble if visible so neither overlaps
@@ -998,7 +1145,10 @@ class SpeechBubbleWidget(QWidget):
                 partner.speech_bubble.reposition()
 
         if duration_ms is None:
-            duration_ms = max(2800, min(6500, len(clean_text) * 75))
+            duration_ms = max(6500 if has_chips else 2800, min(8500 if has_chips else 6500, len(clean_text) * 85))
+        elif has_chips and duration_ms > 0:
+            duration_ms = max(duration_ms, 6200)
+        self._pending_duration_ms = int(duration_ms)
         if duration_ms > 0:
             self._dismiss_timer.start(duration_ms)
         return duration_ms
@@ -1014,34 +1164,27 @@ class SpeechBubbleWidget(QWidget):
 
     def _on_fade_finished(self) -> None:
         if self._fading_out:
+            self._set_interactive_mode(False)
             self.hide()
             self._fading_out = False
 
     def _sample_backdrop_palette(self, force: bool = False) -> None:
-        """Applies a consistent Cupertino / Material Dark-Glass palette without synchronous DWM screen.grabWindow stalls."""
+        """Applies a warm tactile cream paper palette matching the cozy character aesthetic."""
         now = time.perf_counter()
         if not force and (now - self._last_backdrop_sample_time) < 0.25:
             return
         self._last_backdrop_sample_time = now
 
-        avg_rgb: tuple[int, int, int] = self._explicit_backdrop_rgb or (22, 30, 46)
-        br, bg, bb = avg_rgb
-        r0 = max(14, min(38, int(br * 0.14 + 17 * 0.86)))
-        g0 = max(19, min(46, int(bg * 0.14 + 24 * 0.86)))
-        b0 = max(30, min(64, int(bb * 0.14 + 39 * 0.86)))
-        r1 = max(9, int(r0 * 0.76))
-        g1 = max(13, int(g0 * 0.76))
-        b1 = max(22, int(b0 * 0.76))
-        self._bg_grad_top = QColor(r0, g0, b0, 220)
-        self._bg_grad_bot = QColor(r1, g1, b1, 234)
-        self._ink_color = QColor("#F8FAFC")
-        self._border_tint = QColor(255, 255, 255, 44)
+        self._bg_grad_top = QColor(255, 253, 249, 248)
+        self._bg_grad_bot = QColor(247, 239, 228, 248)
+        self._ink_color = QColor("#2B201B")
+        self._border_tint = QColor(223, 203, 181, 242)
 
         if not getattr(self, "_label_styled_once", False):
             self._label_styled_once = True
             self._label.setStyleSheet(
                 f"color: {self._ink_color.name()}; background: transparent; border: none; "
-                "padding: 2px 2px 2px 8px; letter-spacing: -0.2px;"
+                "padding: 2px 2px 2px 10px; letter-spacing: 0px;"
             )
 
     def paintEvent(self, _event) -> None:
@@ -1078,7 +1221,7 @@ class SpeechBubbleWidget(QWidget):
             body_rect = QRectF(3.0, 2.5, w - 6.0, h - 5.0)
             tail_poly = None
 
-        radius = 15.0
+        radius = 17.0
         path = QPainterPath()
         path.addRoundedRect(body_rect, radius, radius)
         if tail_poly is not None:
@@ -1088,55 +1231,40 @@ class SpeechBubbleWidget(QWidget):
         else:
             full_path = path
 
-        # 1. Flat / Minimal ambient elevation shadow (reduced heavy 3D shadow)
+        # 1. Soft warm espresso paper drop shadow (no cold neon glow)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.save()
-        painter.translate(0.0, 1.8)
-        painter.setBrush(QColor(2, 6, 23, 34))
+        painter.translate(0.0, 2.5)
+        painter.setBrush(QColor(46, 34, 29, 42))
         painter.drawPath(full_path)
         painter.restore()
 
-        # 2. Dark-Mode Glassmorphic surface with subtle Neumorphic dual-tone depth
+        # 2. Warm cream paper gradient surface + clean sandstone outline
         grad = QLinearGradient(0, body_rect.top(), 0, body_rect.bottom())
         grad.setColorAt(0.0, self._bg_grad_top)
         grad.setColorAt(1.0, self._bg_grad_bot)
 
         pet = self._host_pet
         is_tree = getattr(pet, "char_id", "ppong") == "tree"
-        # High-contrast semantic accent (Emerald Mint for Tree, Coral Sky/Amber for Ppong)
-        accent_col = QColor(52, 211, 153, 235) if is_tree else QColor(56, 189, 248, 235)
-        hairline_border = QColor(
-            int(255 * 0.78 + accent_col.red() * 0.22),
-            int(255 * 0.78 + accent_col.green() * 0.22),
-            int(255 * 0.78 + accent_col.blue() * 0.22),
-            48,
-        )
+        accent_col = QColor("#3B8754") if is_tree else QColor("#D96B43")
 
         painter.setBrush(QBrush(grad))
-        painter.setPen(QPen(hairline_border, 1.0))
+        painter.setPen(QPen(QColor("#DFCBB5"), 1.6))
         painter.drawPath(full_path)
 
-        # 3. Neumorphic soft inner highlight (top-left specular) & bottom recess
-        inner_hi = body_rect.adjusted(1.0, 1.0, -1.0, -1.0)
-        hi_grad = QLinearGradient(inner_hi.left(), inner_hi.top(), inner_hi.left(), inner_hi.bottom())
-        hi_grad.setColorAt(0.0, QColor(255, 255, 255, 34))
-        hi_grad.setColorAt(0.45, QColor(255, 255, 255, 6))
-        hi_grad.setColorAt(1.0, QColor(2, 6, 23, 52))
+        # 3. Crisp top paper highlight
+        inner_hi = body_rect.adjusted(1.5, 1.5, -1.5, -1.5)
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(QBrush(hi_grad), 1.0))
-        painter.drawRoundedRect(inner_hi, radius - 1.0, radius - 1.0)
+        painter.setPen(QPen(QColor(255, 255, 255, 195), 1.0))
+        painter.drawRoundedRect(inner_hi, radius - 1.5, radius - 1.5)
 
-        # 4. Cupertino / Material minimal left accent pill indicator (replaces noisy corner dots)
-        pill_h = max(14.0, min(26.0, body_rect.height() - 22.0))
+        # 4. Tactile book-bookmark left ribbon bar (warm terracotta / forest sage)
+        pill_h = max(14.0, min(28.0, body_rect.height() - 22.0))
         pill_y = body_rect.center().y() - pill_h * 0.5
         pill_x = body_rect.left() + 10.5
-        # Soft neumorphic recessed track behind the accent bar
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(2, 6, 23, 110))
-        painter.drawRoundedRect(QRectF(pill_x - 0.8, pill_y - 0.8, 4.6, pill_h + 1.6), 2.3, 2.3)
-        # High-contrast glowing accent bar
         painter.setBrush(accent_col)
-        painter.drawRoundedRect(QRectF(pill_x, pill_y, 3.0, pill_h), 1.5, 1.5)
+        painter.drawRoundedRect(QRectF(pill_x, pill_y, 3.6, pill_h), 1.8, 1.8)
         painter.end()
 
 
@@ -1243,14 +1371,75 @@ class GlobalTypingTracker(QWidget):
         self._pending_count += 1
         self._recent_ts.append(now)
 
+    def _try_dispatch_raw_hotkey(self, vk: int) -> None:
+        """Dispatches pet hotkeys when a pet is in Defense Mode, has its radial menu open,
+        is hovered by the cursor, or was recently selected by clicking."""
+        if vk in (0x10, 0x11, 0x12, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5):
+            return
+        try:
+            u32 = ctypes.windll.user32
+            ctrl_down = bool(u32.GetAsyncKeyState(0x11) & 0x8000)
+            shift_down = bool(u32.GetAsyncKeyState(0x10) & 0x8000)
+            alt_down = bool(u32.GetAsyncKeyState(0x12) & 0x8000)
+            if alt_down:
+                return
+
+            focus_w = QApplication.focusWidget()
+            is_text_input = isinstance(focus_w, QLineEdit)
+
+            target_pet = None
+            in_arena = False
+            menu_open = False
+            cursor_global = QCursor.pos()
+            hovered_pet = None
+            for p in self._pets:
+                if getattr(p, "_in_battle_arena", False) or getattr(p, "_state", None) in {PetState.SKIRMISH, PetState.WAVE_DEFENSE}:
+                    target_pet = p
+                    in_arena = True
+                    break
+                if hasattr(p, "is_popup_menu_open") and p.is_popup_menu_open():
+                    target_pet = p
+                    menu_open = True
+                if p.isVisible():
+                    lp = p.mapFromGlobal(cursor_global)
+                    if 0 <= lp.x() < p.width() and 0 <= lp.y() < p.height() and p._is_point_on_character(lp.x(), lp.y(), pad=18):
+                        hovered_pet = p
+
+            if target_pet is None:
+                if hovered_pet is not None:
+                    target_pet = hovered_pet
+                else:
+                    coord = getattr(self._pets[0], "coordinator", None) if self._pets else None
+                    sel = getattr(coord, "selected_pet", None) if coord is not None else None
+                    if sel is not None and (time.perf_counter() - getattr(sel, "_last_selected_time", 0.0)) <= 45.0:
+                        target_pet = sel
+                    elif QApplication.activeWindow() is not None and self._pets:
+                        target_pet = sel or self._pets[0]
+
+            if target_pet is None:
+                return
+
+            # Single-key shortcuts (Q/W/E/1..6/ESC in arena, or F/ESC when hovered/selected) require arena, menu, hover, or active app window
+            if not ctrl_down:
+                app_active = QApplication.activeWindow() is not None
+                recently_clicked = (time.perf_counter() - getattr(target_pet, "_last_selected_time", 0.0)) <= 20.0
+                if not (in_arena or menu_open or hovered_pet is not None or app_active or recently_clicked):
+                    return
+
+            if hasattr(target_pet, "dispatch_pet_hotkey"):
+                target_pet.dispatch_pet_hotkey(vk, ctrl=ctrl_down, shift=shift_down, is_text_input=is_text_input)
+        except Exception:
+            pass
+
     def _poll_async_key_fallback(self) -> None:
         try:
             u32 = ctypes.windll.user32
-            for vk in (0x08, 0x0D, 0x20, *range(0x30, 0x3A), *range(0x41, 0x5B), *range(0xBA, 0xC1)):
+            for vk in (0x08, 0x0D, 0x1B, 0x20, *range(0x30, 0x3A), *range(0x41, 0x5B), *range(0xBA, 0xC1), 0xBB, 0xBD):
                 down = bool(u32.GetAsyncKeyState(vk) & 0x8000)
                 if down and vk not in self._prev_vk_down:
                     self._prev_vk_down.add(vk)
                     self._increment_rising_edge()
+                    self._try_dispatch_raw_hotkey(vk)
                 elif not down and vk in self._prev_vk_down:
                     self._prev_vk_down.discard(vk)
         except Exception:
@@ -1273,6 +1462,7 @@ class GlobalTypingTracker(QWidget):
                     if res != 0xFFFFFFFF and raw.header.dwType == 1:  # RIM_TYPEKEYBOARD
                         if (raw.keyboard.Flags & 0x01) == 0:  # RI_KEY_MAKE only
                             self._increment_rising_edge()
+                            self._try_dispatch_raw_hotkey(int(raw.keyboard.VKey))
         except Exception:
             pass
         return (False, 0)
@@ -1331,7 +1521,7 @@ class LLMSettingsDialog(QDialog):
 
     def __init__(self, config: LLMConfig, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("⚙️ 뽕뽕이 — 로컬 LLM AI 설정")
+        self.setWindowTitle("⚙️ 뽕뽕이 — 크래프톤 Raon AI 연결 설정")
         self.setWindowFlags(self.windowFlags() | Qt.WindowType.WindowStaysOnTopHint)
         self.setFixedWidth(700)
         self._config = config
@@ -1384,7 +1574,7 @@ class LLMSettingsDialog(QDialog):
         layout.setContentsMargins(28, 26, 28, 24)
         layout.setSpacing(18)
 
-        title = QLabel("🧠 로컬 LLM AI 연결 설정", self)
+        title = QLabel("🧠 크래프톤 Raon AI 연결 설정", self)
         title.setStyleSheet("color: #fde047; font-size: 24px; font-weight: 900;")
         layout.addWidget(title)
 
@@ -1392,13 +1582,14 @@ class LLMSettingsDialog(QDialog):
         form.setSpacing(14)
 
         self.url_edit = QLineEdit(config.api_url, self)
-        self.url_edit.setPlaceholderText("http://localhost:8080/v1/chat/completions")
+        self.url_edit.setPlaceholderText(RAON_DEFAULT_URL)
 
         self.model_edit = QLineEdit(config.model, self)
-        self.model_edit.setPlaceholderText("local-model (or llama3.2, qwen2.5, etc.)")
+        self.model_edit.setPlaceholderText(RAON_DEFAULT_MODEL)
 
         self.key_edit = QLineEdit(config.api_key, self)
-        self.key_edit.setPlaceholderText("sk-local (optional)")
+        self.key_edit.setEchoMode(QLineEdit.EchoMode.PasswordEchoOnEdit)
+        self.key_edit.setPlaceholderText("gw_... (Raon API Key)")
 
         form.addRow("Endpoint URL:", self.url_edit)
         form.addRow("Model Name:", self.model_edit)
@@ -1406,7 +1597,7 @@ class LLMSettingsDialog(QDialog):
         layout.addLayout(form)
 
         hint = QLabel(
-            "llama-server (localhost:8080), Ollama (localhost:11434/v1/chat/completions), LM Studio, vLLM을 지원합니다."
+            "기본값: 크래프톤 Raon API (raon-1-mini). llama-server, Ollama, vLLM 등 OpenAI 호환 엔드포인트도 지원합니다."
         )
         hint.setWordWrap(True)
         hint.setStyleSheet("color: #94a3b8; font-size: 16px; font-weight: 600;")
@@ -1414,6 +1605,9 @@ class LLMSettingsDialog(QDialog):
 
         btn_row = QHBoxLayout()
         btn_row.setSpacing(12)
+        raon_btn = QPushButton("⚡ Raon 기본값", self)
+        raon_btn.clicked.connect(self._apply_raon_defaults)
+        btn_row.addWidget(raon_btn)
         btn_row.addStretch()
         cancel_btn = QPushButton("취소", self)
         save_btn = QPushButton("💾 저장 완료", self)
@@ -1427,6 +1621,11 @@ class LLMSettingsDialog(QDialog):
         btn_row.addWidget(cancel_btn)
         btn_row.addWidget(save_btn)
         layout.addLayout(btn_row)
+
+    def _apply_raon_defaults(self) -> None:
+        self.url_edit.setText(RAON_DEFAULT_URL)
+        self.model_edit.setText(RAON_DEFAULT_MODEL)
+        self.key_edit.setText(RAON_DEFAULT_API_KEY)
 
     def _save(self) -> None:
         url = self.url_edit.text().strip()
@@ -1779,6 +1978,19 @@ class PetState(Enum):
     CAIRN_WORK = auto()
 
 
+LOCOMOTION_STATES = {
+    PetState.WALK,
+    PetState.RUN,
+    PetState.EVADING,
+    PetState.WINDOW_HEIST,
+    PetState.EXCAVATING,
+    PetState.CAIRN_WORK,
+    PetState.SPIDER_SWING,
+    PetState.SUPERMAN_FLY,
+    PetState.MINIGAME,
+}
+
+
 def _create_unicorn_tray_icon() -> QIcon:
     """Renders a crisp programmatic rainbow-horn unicorn badge for the Windows System Tray."""
     pix = QPixmap(64, 64)
@@ -1865,7 +2077,8 @@ def get_shared_web_profile(parent: Optional[QObject] = None) -> QWebEngineProfil
         _SHARED_WEB_PROFILE = QWebEngineProfile("MinipetProfile", prof_parent)
         _SHARED_WEB_PROFILE.setPersistentStoragePath(str(profile_dir))
         _SHARED_WEB_PROFILE.setCachePath(str(cache_dir))
-        _SHARED_WEB_PROFILE.setHttpCacheType(QWebEngineProfile.HttpCacheType.DiskHttpCache)
+        _SHARED_WEB_PROFILE.setHttpCacheType(QWebEngineProfile.HttpCacheType.MemoryHttpCache)
+        _SHARED_WEB_PROFILE.setHttpCacheMaximumSize(8 * 1024 * 1024)
     return _SHARED_WEB_PROFILE
 
 
@@ -1925,6 +2138,20 @@ SOLO_ACTIONS_INFO: dict[str, dict[str, str]] = {
     "paper_plane": {"cat": "힐링 & 특별", "title": "✈️ 종이비행기 (Paper Pilot)", "speech": "입김 훅 불어서 슉~! ✈️ 멀리멀리 날아가라 종이비행기! 🚀✨"},
     "party_dj": {"cat": "힐링 & 특별", "title": "🎧 파티 DJ (Club DJ Drop the Beat)", "speech": "드랍 더 비트! 🎛️🎧 오늘 밤 바탕화면 클럽 파티 시작합니다! 🪩🔥"}
 }
+
+
+_HANDLED_EVENT_TYPES = frozenset(
+    {
+        QEvent.Type.ShortcutOverride,
+        QEvent.Type.KeyPress,
+        QEvent.Type.ContextMenu,
+        QEvent.Type.Wheel,
+        QEvent.Type.MouseButtonPress,
+        QEvent.Type.MouseButtonRelease,
+        QEvent.Type.MouseButtonDblClick,
+        QEvent.Type.MouseMove,
+    }
+)
 
 
 class DesktopPetWindow(QMainWindow):
@@ -2015,8 +2242,8 @@ class DesktopPetWindow(QMainWindow):
         self._pos_x = 0.0
         self._pos_y = 0.0
         self._walk_target_x = 0.0
-        self._walk_speed = 98.0    # Calm, natural desktop Walk speed
-        self._run_speed = 195.0    # Smooth, comfortable desktop Run speed
+        self._walk_speed = 114.0   # Calm, natural desktop Walk speed
+        self._run_speed = 210.0    # Smooth, comfortable desktop Run speed
         self._choreo_active: bool = False
         self._choreo_type: str = ""
         self._choreo_t: float = 0.0
@@ -2035,6 +2262,7 @@ class DesktopPetWindow(QMainWindow):
         self._roam_manual = False
         self._current_stage_yaw = 0.0
         self._last_sent_yaw: Optional[float] = None
+        self._last_sent_speed: float = 0.0
         self._last_yaw_ipc_time: float = 0.0
         self._vel_x: float = 0.0
         self._vel_y: float = 0.0
@@ -2099,6 +2327,9 @@ class DesktopPetWindow(QMainWindow):
         self._superman_mode = 0
         self._superman_cursor_released = False
         self._stolen_cursor_pos = QPoint(0, 0)
+        self._last_enforced_cursor_pos: Optional[QPoint] = None
+        self._cursor_escape_ticks = 0
+        self._cursor_grabbed = False
         self._last_gaze_weight = -1.0
 
         # 3. 3-Mode Mouse Evasion AI State (Velocity escape, Distance escape, Taunt fleeing)
@@ -2110,11 +2341,25 @@ class DesktopPetWindow(QMainWindow):
         self._last_taunt_time = 0.0
         self._last_evasion_trigger_time = 0.0
 
-        # 4. Screen Content Heist 2.0 State with ScreenHoleOverlay & StolenPieceWidget
+        # 4. Screen Content & Desktop Folder Heist 2.0 State
         self._screen_hole_overlay: Optional[ScreenHoleOverlay] = None
         self._heist_waypoints: list[tuple[float, float]] = []
         self._heist_start_time = 0.0
         self._heist_duration = 0.0
+        self._heist_kind = "screen"  # "screen" | "folder"
+        self._heist_phase = "idle"   # "run_to_folder" | "flee_with_folder"
+        self._heist_folder_label = "📁 바탕화면 폴더"
+        self._heist_target_pos: Optional[tuple[float, float]] = None
+
+        # 4.5 Interactive Context Dialogue, Mouse Meeting & Desktop Snack Offering State
+        self.dialogue_engine = PetContextualDialogueEngine()
+        self._last_context_bubble_time = 0.0
+        self._last_cursor_meet_time = 0.0
+        self._cursor_was_far = True
+        self._snack_chase_target: Optional[tuple[float, float]] = None
+        self._snack_chase_key: Optional[str] = None
+        self._snack_chase_start: float = 0.0
+        self._last_smart_user_text: str = ""
 
         # 5. Randomized Cooldown Gate & Workday Stone Cairn Trip State
         self._last_special_action_time = time.perf_counter()
@@ -2178,14 +2423,20 @@ class DesktopPetWindow(QMainWindow):
 
         # 2. Independent Top-Level Non-Overlapping Speech Bubble & Radial Floating Ring Menu
         self.speech_bubble = SpeechBubbleWidget(host_pet=self)
+        self.speech_bubble.reply_clicked.connect(self._on_bubble_reply_clicked)
         self.radial_menu = RadialFloatingMenu(self)
         self.radial_menu.set_font_family(APP_FONT_FAMILY)
         self.radial_menu.menu_closed.connect(self._on_radial_menu_closed)
 
-        # 2.5 Screen Content Heist 2.0 Stolen Piece Card & Workday Cairn Stone mounted on character hands
+        # 2.5 Screen Content Heist 2.0 Stolen Piece Card, Folder Prank, Snack & Workday Cairn Stone
         self.stolen_piece_widget = StolenPieceWidget(central)
         self._reposition_stolen_piece_widget()
         self.stolen_piece_widget.clicked.connect(lambda: self.restore_screen_heist(caught_by_user=True))
+        self.carried_folder_widget = CarriedFolderWidget(central)
+        self._reposition_carried_folder_widget()
+        self.carried_folder_widget.clicked.connect(lambda: self.restore_screen_heist(caught_by_user=True))
+        self.desktop_snack_widget = DesktopSnackWidget()
+        self.desktop_snack_widget.clicked.connect(self._eat_dropped_snack_now)
         self.carried_stone_widget = CarriedStoneWidget(central)
         self.carried_stone_widget.set_scale_factor(self._scale_factor)
         self._reposition_carried_stone_widget()
@@ -2253,75 +2504,6 @@ class DesktopPetWindow(QMainWindow):
         self._deferred_rpg_save_timer.setInterval(750)
         self._deferred_rpg_save_timer.timeout.connect(self._flush_deferred_rpg_save)
 
-        quit_shortcut = QShortcut(QKeySequence("Ctrl+Q"), self)
-        quit_shortcut.activated.connect(QApplication.instance().quit)
-
-        # Hotkey Ctrl+M to toggle Outlook AI Mail Hub
-        mail_shortcut = QShortcut(QKeySequence("Ctrl+M"), self)
-        mail_shortcut.activated.connect(self.toggle_outlook_hud)
-
-        # Hotkey Ctrl+R to toggle 3D World & Wave Defense RPG Hub
-        rpg_hub_shortcut = QShortcut(QKeySequence("Ctrl+R"), self)
-        rpg_hub_shortcut.activated.connect(self.toggle_rpg_hub)
-
-        # Hotkey Ctrl+I to open Inventory Bag & Consumables Tab directly
-        rpg_bag_shortcut = QShortcut(QKeySequence("Ctrl+I"), self)
-        rpg_bag_shortcut.activated.connect(self.show_rpg_bag_hub)
-
-        # Hotkey Ctrl+D to launch 3D Wave Defense Mini-Game
-        defense_shortcut = QShortcut(QKeySequence("Ctrl+D"), self)
-        defense_shortcut.activated.connect(lambda: self.start_wave_defense_game(self.rpg_state.max_cleared_wave + 1))
-
-        # Hotkey Ctrl+E to trigger Intermittent Desktop Skirmish Defense
-        skirmish_shortcut = QShortcut(QKeySequence("Ctrl+E"), self)
-        skirmish_shortcut.activated.connect(self.start_desktop_skirmish)
-
-        # Hotkey Ctrl+Shift+W to toggle Non-Intrusive Work-Safe Click-Through Mode
-        work_safe_shortcut = QShortcut(QKeySequence("Ctrl+Shift+W"), self)
-        work_safe_shortcut.activated.connect(lambda: self.set_work_safe_mode(not self.rpg_state.work_safe_mode, show_bubble=True))
-
-        # Hotkeys for character scaling: Ctrl+= / Ctrl++ (zoom in), Ctrl+- (zoom out), Ctrl+0 (reset)
-        zoom_in_1 = QShortcut(QKeySequence("Ctrl+="), self)
-        zoom_in_1.activated.connect(lambda: self.set_scale_factor(self._scale_factor + 0.10))
-        zoom_in_2 = QShortcut(QKeySequence("Ctrl++"), self)
-        zoom_in_2.activated.connect(lambda: self.set_scale_factor(self._scale_factor + 0.10))
-        zoom_out = QShortcut(QKeySequence("Ctrl+-"), self)
-        zoom_out.activated.connect(lambda: self.set_scale_factor(self._scale_factor - 0.10))
-        zoom_reset = QShortcut(QKeySequence("Ctrl+0"), self)
-        zoom_reset.activated.connect(lambda: self.set_scale_factor(0.10))
-
-        # Hotkey F to feed delicious rainbow treat
-        snack_shortcut = QShortcut(QKeySequence("F"), self)
-        snack_shortcut.activated.connect(self.feed_snack)
-
-        # Hotkey Ctrl+T to toggle Always-on-Top
-        top_shortcut = QShortcut(QKeySequence("Ctrl+T"), self)
-        top_shortcut.activated.connect(lambda: self.set_always_on_top(not self._always_on_top))
-
-        # Hotkeys for 5 Special Active Actions
-        spider_shortcut = QShortcut(QKeySequence("Ctrl+1"), self)
-        spider_shortcut.activated.connect(self.start_spider_swing)
-
-        peek_shortcut = QShortcut(QKeySequence("Ctrl+2"), self)
-        peek_shortcut.activated.connect(self.start_hide_and_seek)
-
-        heist_shortcut = QShortcut(QKeySequence("Ctrl+3"), self)
-        heist_shortcut.activated.connect(self.start_screen_content_heist)
-
-        doodle_shortcut = QShortcut(QKeySequence("Ctrl+4"), self)
-        doodle_shortcut.activated.connect(lambda: self.start_magic_doodle())
-
-        super_shortcut = QShortcut(QKeySequence("Ctrl+5"), self)
-        super_shortcut.activated.connect(self.start_superman_fly)
-
-        # Hotkey Ctrl+8 for 3-Mode Mouse Evasion AI
-        evasion_shortcut = QShortcut(QKeySequence("Ctrl+8"), self)
-        evasion_shortcut.activated.connect(lambda: self.start_mouse_evasion(mode="velocity", manual=True))
-
-        # Hotkey Ctrl+9 for Omnidirectional 2D Desktop RPG Roaming
-        roam_shortcut = QShortcut(QKeySequence("Ctrl+9"), self)
-        roam_shortcut.activated.connect(lambda: self.start_omnidirectional_roam(mode="walk", manual=True))
-
         # Smart 3D Visual Alarm Manager
         self.alarm_manager = AlarmManager(self)
         self.alarm_manager.alarm_triggered.connect(self._on_alarm_triggered)
@@ -2334,17 +2516,43 @@ class DesktopPetWindow(QMainWindow):
         if self._prefs.enable_pc_clean:
             self._pc_clean_timer.start()
 
-        # Hotkey Ctrl+6 for instant PC Clean
-        clean_shortcut = QShortcut(QKeySequence("Ctrl+6"), self)
-        clean_shortcut.activated.connect(lambda: self.run_pc_cleanup(show_bubble=True))
-
-        # Hotkey Ctrl+7 for Smart Alarm Manager HUD
-        alarm_mgr_shortcut = QShortcut(QKeySequence("Ctrl+7"), self)
-        alarm_mgr_shortcut.activated.connect(self.open_alarm_manager)
-
-        # Hotkey Ctrl+G for Google Gemini Web Chatbot Drawer
-        gemini_shortcut = QShortcut(QKeySequence("Ctrl+G"), self)
-        gemini_shortcut.activated.connect(self.toggle_gemini_chat)
+        # Register application-wide QShortcuts on the primary pet controller (routes to currently selected pet)
+        self._shortcuts: list[QShortcut] = []
+        if self.char_id == "ppong":
+            shortcut_specs = [
+                ("Ctrl+Q", ord("Q"), True, False),
+                ("Ctrl+M", ord("M"), True, False),
+                ("Ctrl+R", ord("R"), True, False),
+                ("Ctrl+I", ord("I"), True, False),
+                ("Ctrl+D", ord("D"), True, False),
+                ("Ctrl+E", ord("E"), True, False),
+                ("Ctrl+G", ord("G"), True, False),
+                ("Ctrl+T", ord("T"), True, False),
+                ("Ctrl+Shift+W", ord("W"), True, True),
+                ("Ctrl+=", 0xBB, True, False),
+                ("Ctrl++", 0xBB, True, False),
+                ("Ctrl+-", 0xBD, True, False),
+                ("Ctrl+0", ord("0"), True, False),
+                ("Ctrl+1", ord("1"), True, False),
+                ("Ctrl+2", ord("2"), True, False),
+                ("Ctrl+3", ord("3"), True, False),
+                ("Ctrl+4", ord("4"), True, False),
+                ("Ctrl+5", ord("5"), True, False),
+                ("Ctrl+6", ord("6"), True, False),
+                ("Ctrl+7", ord("7"), True, False),
+                ("Ctrl+8", ord("8"), True, False),
+                ("Ctrl+9", ord("9"), True, False),
+                ("F", ord("F"), False, False),
+            ]
+            for seq_str, vk_code, c_flag, s_flag in shortcut_specs:
+                sc = QShortcut(QKeySequence(seq_str), self)
+                sc.setContext(Qt.ShortcutContext.ApplicationShortcut)
+                sc.activated.connect(
+                    lambda v=vk_code, c=c_flag, s=s_flag: self._resolve_shortcut_pet().dispatch_pet_hotkey(
+                        v, ctrl=c, shift=s, is_text_input=isinstance(QApplication.focusWidget(), QLineEdit)
+                    )
+                )
+                self._shortcuts.append(sc)
 
     def _init_timers(self) -> None:
         # Refresh-rate matched physics & locomotion tick (16ms on 60Hz instead of 17ms to eliminate 2Hz beat judder!)
@@ -2388,9 +2596,9 @@ class DesktopPetWindow(QMainWindow):
         self._single_click_timer.setInterval(190)
         self._single_click_timer.timeout.connect(self._on_single_click_poke)
 
-        # 15 FPS global Windows cursor tracker (reduces Chromium IPC overhead so foreground typing stays snappy)
+        # ~9 Hz global Windows cursor tracker (minimizes Chromium IPC overhead)
         self._cursor_timer = QTimer(self)
-        self._cursor_timer.setInterval(65)
+        self._cursor_timer.setInterval(110)
         self._cursor_timer.timeout.connect(self._sync_global_cursor_to_3d)
         self._cursor_timer.start()
 
@@ -2405,9 +2613,9 @@ class DesktopPetWindow(QMainWindow):
         self._farm_sync_timer.timeout.connect(self._on_farm_growth_tick)
         self._farm_sync_timer.start()
 
-        # ~30 Hz Tight Hitbox Click-Through + Stillness/Camouflage Opacity Synchronizer
+        # ~18 Hz Tight Hitbox Click-Through + Stillness/Camouflage Opacity Synchronizer
         self._hit_timer = QTimer(self)
-        self._hit_timer.setInterval(33)
+        self._hit_timer.setInterval(55)
         self._hit_timer.timeout.connect(self._sync_dynamic_click_through_and_opacity)
         self._hit_timer.start()
 
@@ -2456,8 +2664,8 @@ class DesktopPetWindow(QMainWindow):
         act_radial = QAction("방사형 메뉴 열기", self)
         act_radial.triggered.connect(lambda: (self.show_pet_from_tray(), self.toggle_radial_menu()))
 
-        act_chat = QAction("✨ Gemini 대화 창 열기 (Ctrl+G / 더블클릭)", self)
-        act_chat.triggered.connect(lambda: (self.show_pet_from_tray(), self.toggle_gemini_chat()))
+        act_chat = QAction("🤖 Raon AI 대화 창 열기 (Ctrl+G / 더블클릭)", self)
+        act_chat.triggered.connect(lambda: (self.show_pet_from_tray(), self.toggle_ai_chat()))
 
         act_gemini_ext = QAction("🌐 Gemini 크롬/엣지 앱창", self)
         act_gemini_ext.triggered.connect(lambda: launch_gemini_app_window())
@@ -2799,14 +3007,33 @@ class DesktopPetWindow(QMainWindow):
         return coord is not None and coord.is_any_in_arena()
 
     def play_solo_action(
-        self, action_key: str, custom_speech: Optional[str] = None, manual: bool = True
+        self,
+        action_key: str,
+        custom_speech: Optional[str] = None,
+        manual: bool = True,
+        allow_coop: bool = True,
     ) -> None:
-        """Plays one of the 30 interactive Solo Play / Transformation activities with strict action mutex."""
+        """Plays one of the 30 interactive Solo Play activities, intermittently promoting shared
+        hobbies (camping, build_house, fishing, cooking, gardening, music_guitar) into dual-pet coop!"""
         if action_key not in SOLO_ACTIONS_INFO or self._is_blocked_by_arena_or_hidden():
             return
         if not manual and (self._state != PetState.IDLE or self.is_action_busy(include_locomotion=True)):
             return
         coord = getattr(self, "coordinator", None)
+        # Intermittently perform camping / house building / fishing / cooking together with partner!
+        if allow_coop and action_key in COOP_HOBBY_CATALOG and coord is not None and not coord.is_minigame_active():
+            partner = coord.get_partner(self)
+            coop_chance = 0.55 if not manual else 0.42
+            if (
+                partner is not None
+                and partner.isVisible()
+                and getattr(partner, "_character_ready", False)
+                and partner._state in {PetState.IDLE, PetState.WALK, PetState.SITTING}
+                and not partner.is_action_busy(include_locomotion=False)
+                and random.random() < coop_chance
+            ):
+                coord.start_coop_hobby(action_key)
+                return
         if manual and coord is not None and coord.is_minigame_active():
             coord._stop_minigame()
         self.cancel_all_active_actions()
@@ -2865,6 +3092,7 @@ class DesktopPetWindow(QMainWindow):
         self._live_head_anchor = None
         self._live_hand_anchor = None
         self._prefs.scale_factor = self._scale_factor
+        self._prefs.scale_user_set = True
         self._prefs.save(self.char_id)
         self._run_js(
             f"typeof window.setScaleFactor === 'function' && "
@@ -2924,6 +3152,27 @@ class DesktopPetWindow(QMainWindow):
         if (tx, ty) != (self.carried_stone_widget.x(), self.carried_stone_widget.y()):
             self.carried_stone_widget.move(tx, ty)
 
+    def _reposition_carried_folder_widget(self) -> None:
+        """Anchors CarriedFolderWidget onto the pet's raised hands during folder heist or dual-pet pass game."""
+        if not hasattr(self, "carried_folder_widget") or self.carried_folder_widget is None:
+            return
+        hand_anchor = getattr(self, "_live_hand_anchor", None)
+        head_anchor = getattr(self, "_live_head_anchor", None)
+        if hand_anchor is not None:
+            hx, hy = hand_anchor
+        elif head_anchor is not None:
+            hx, hy = head_anchor[0], head_anchor[1] + int(18 * max(0.10, self._scale_factor))
+        else:
+            s = max(0.10, min(1.80, float(self._scale_factor)))
+            hx = self.WINDOW_W // 2
+            hy = int(469.1 - 152.0 * s)
+        fw = self.carried_folder_widget.width()
+        fh = self.carried_folder_widget.height()
+        tx = max(4, min(self.WINDOW_W - fw - 4, int(hx - fw // 2)))
+        ty = max(4, min(self.WINDOW_H - fh - 4, int(hy - fh + 10)))
+        if (tx, ty) != (self.carried_folder_widget.x(), self.carried_folder_widget.y()):
+            self.carried_folder_widget.move(tx, ty)
+
     def set_intermittent_gaze_enabled(self, enabled: bool) -> None:
         self._intermittent_gaze_enabled = bool(enabled)
         self._prefs.intermittent_gaze = self._intermittent_gaze_enabled
@@ -2943,7 +3192,7 @@ class DesktopPetWindow(QMainWindow):
             f"window.setMeadowTrailEnabled({'true' if self._meadow_trail_enabled else 'false'});"
         )
 
-    def feed_snack(self) -> None:
+    def feed_snack(self, snack_key: Optional[str] = None, drop_on_desktop: bool = True) -> None:
         if self._is_blocked_by_arena_or_hidden():
             return
         coord = getattr(self, "coordinator", None)
@@ -2953,18 +3202,78 @@ class DesktopPetWindow(QMainWindow):
         self._is_napping = False
         self.cancel_all_active_actions()
         self._decision_timer.stop()
+
+        if not snack_key or snack_key not in SNACK_CATALOG:
+            snack_key = random.choice(list(SNACK_CATALOG.keys()))
+        info = SNACK_CATALOG[snack_key]
+
+        if drop_on_desktop and hasattr(self, "desktop_snack_widget"):
+            avail = self._current_available_geometry()
+            floor_y = self._taskbar_floor_y(avail)
+            min_x = float(avail.left() + 30)
+            max_x = float(max(avail.left() + 60, avail.right() - self.WINDOW_W - 30))
+            offset = random.uniform(160.0, 260.0) * (1.0 if self._pos_x < (min_x + max_x) * 0.5 else -1.0)
+            target_win_x = max(min_x, min(max_x, self._pos_x + offset))
+            target_win_y = max(float(avail.top() + 40), min(floor_y, self._pos_y + random.uniform(-45.0, 25.0)))
+            foot_gx = int(round(target_win_x + self.WINDOW_W // 2))
+            foot_gy = int(round(target_win_y + self.VIEWPORT_RECT.bottom() - 18))
+
+            self.desktop_snack_widget.set_snack(snack_key)
+            self.desktop_snack_widget.show_at(foot_gx, foot_gy, always_on_top=self._always_on_top)
+            self._snack_chase_target = (target_win_x, target_win_y)
+            self._snack_chase_key = snack_key
+            self._snack_chase_start = time.perf_counter()
+            self._state = PetState.RUN
+            dx, dy = target_win_x - self._pos_x, target_win_y - self._pos_y
+            scale_mult = max(0.72, min(1.22, 0.64 + self._scale_factor * 0.65))
+            self._prime_locomotion_launch(dx, dy, (self._run_speed * 1.15) * scale_mult)
+            self.trigger_3d_action("Run", emotion="excited")
+            self.speech_bubble.show_message(
+                f"우와!! {info['icon']} [{info['name']}] 발견! 달려가서 먹을래요~! 🏃💨",
+                duration_ms=2800,
+            )
+            return
+
+        self._snack_chase_key = snack_key
+        self._eat_dropped_snack_now()
+
+    def _eat_dropped_snack_now(self) -> None:
+        snack_key = self._snack_chase_key or "cotton_candy"
+        info = SNACK_CATALOG.get(snack_key, SNACK_CATALOG["cotton_candy"])
+        self._snack_chase_target = None
+        self._snack_chase_key = None
+        if hasattr(self, "desktop_snack_widget"):
+            self.desktop_snack_widget.hide_snack()
+        if self._state in {PetState.RUN, PetState.WALK}:
+            self._state = PetState.IDLE
+        self._vel_x = 0.0
+        self._vel_y = 0.0
+        self._send_locomotion_batch(None, 0.0, 0.0, 0, force=True)
+        self._current_stage_yaw = 0.0
         self._set_3d_facing(0)
         self.trigger_3d_action("Snack", duration_ms=3600, emotion="loving", speech_ms=3600)
-        snack_msg = (
-            "냠냠! 달콤한 숲속 별사탕 쿠키 간식 최고야~! 🍪🌟🎄"
-            if self.char_id == "tree"
-            else "냠냠! 달콤한 무지개 솜사탕 간식 최고야~! 🍬🌈✨"
-        )
+
+        gold_gain = int(info.get("gold", 25))
+        xp_gain = int(info.get("xp", 15))
+        if hasattr(self, "rpg_state"):
+            self.rpg_state.gold += gold_gain
+            self.rpg_state.add_pet_xp(xp_gain)
+            self.rpg_state.save()
+            self._sync_rpg_to_js()
+            if hasattr(self, "rpg_hub") and self.rpg_hub.isVisible():
+                self.rpg_hub.refresh_ui()
+
+        base_msg = str(info["msg_t"] if self.char_id == "tree" else info["msg_p"])
         self.speech_bubble.show_message(
-            snack_msg,
-            duration_ms=3600,
+            f"{base_msg}\n(+{gold_gain}G · +{xp_gain}XP 행복 버프!)",
+            duration_ms=6500,
+            replies=[
+                ("🍓 다른 간식도 줄게!", "reply_snack"),
+                ("🥰 기분 최고지?", "reply_chat_happy"),
+                ("💃 신나게 춤추자!", "reply_dance"),
+            ],
         )
-        self._schedule_next_decision(3600, 4800)
+        self._schedule_next_decision(4200, 6000)
 
     def trigger_emotion(self, emotion_name: str) -> None:
         if self._is_blocked_by_arena_or_hidden():
@@ -3054,22 +3363,25 @@ class DesktopPetWindow(QMainWindow):
         force: bool = False,
         snap: bool = False,
     ) -> None:
-        """Combines yaw, locomotion speed, and facing into a smooth ~60Hz Chromium IPC call."""
+        """Combines yaw, locomotion speed, and facing into a low-overhead Chromium IPC call (0Hz on steady straight segments)."""
         now = time.perf_counter()
-        yaw_q = round(yaw, 3) if yaw is not None else None
-        speed_q = round(math.hypot(vx, vy) / 4.0)
-        sig = (yaw_q, speed_q, int(facing))
+        cur_speed = math.hypot(vx, vy)
+        ang_jump = (
+            abs((yaw - self._last_sent_yaw + math.pi) % (2.0 * math.pi) - math.pi)
+            if (yaw is not None and self._last_sent_yaw is not None)
+            else (9.9 if yaw != self._last_sent_yaw else 0.0)
+        )
+        speed_diff = abs(cur_speed - getattr(self, "_last_sent_speed", 0.0))
+        facing_changed = (int(facing) != self._last_facing_dir)
         if not force and not snap:
-            if sig == self._last_loco_batch_sig:
+            if ang_jump < 0.018 and speed_diff < 8.0 and not facing_changed:
                 return
-            ang_jump = 0.0
-            if yaw is not None and self._last_sent_yaw is not None:
-                ang_jump = abs((yaw - self._last_sent_yaw + math.pi) % (2.0 * math.pi) - math.pi)
-            if ang_jump < 0.35 and (now - self._last_loco_batch_time) < 0.015:
+            if (now - self._last_loco_batch_time) < 0.024:
                 return
-        self._last_loco_batch_sig = sig
+        self._last_loco_batch_sig = (round(yaw, 3) if yaw is not None else None, round(cur_speed / 4.0), int(facing))
         self._last_loco_batch_time = now
         self._last_sent_yaw = yaw
+        self._last_sent_speed = cur_speed
         self._last_loco_vel_sent = (vx, vy)
         self._last_facing_dir = int(facing)
         yaw_arg = "null" if yaw is None else f"{yaw:.3f}"
@@ -3078,6 +3390,18 @@ class DesktopPetWindow(QMainWindow):
             f"typeof window.setLocomotionBatch === 'function' && "
             f"window.setLocomotionBatch({yaw_arg}, {vx:.1f}, {vy:.1f}, {int(facing)}, {snap_arg});"
         )
+
+    def _prime_locomotion_launch(self, dx: float, dy: float, speed: float) -> None:
+        """Primes stage yaw, damped initial velocity, and locomotion IPC without raw pixel displacement."""
+        dist = math.hypot(dx, dy)
+        if dist <= 2.0:
+            return
+        iyaw = math.atan2(dx, dy * 0.82 if abs(dx) > 6.0 else dy)
+        self._current_stage_yaw = iyaw
+        ux, uy = dx / dist, dy / dist
+        init_vx, init_vy = ux * speed, uy * speed
+        self._vel_x, self._vel_y = init_vx * 0.85, init_vy * 0.85
+        self._send_locomotion_batch(iyaw, init_vx, init_vy, 1 if ux >= 0 else -1, force=True, snap=True)
 
     def _sync_movement_facing(
         self,
@@ -3088,8 +3412,7 @@ class DesktopPetWindow(QMainWindow):
         fallback_dy: float = 0.0,
         snap: bool = False,
     ) -> None:
-        """Computes 3D stage yaw strictly from actual screen displacement (post-clamp & post-recoil)
-        so the character ALWAYS faces its real travel direction on screen."""
+        """Computes smoothly filtered 3D stage yaw from actual screen displacement (post-clamp & post-recoil)."""
         safe_dt = max(0.008, dt)
         act_vx = (self._pos_x - prev_x) / safe_dt + getattr(self, "_phys_vx", 0.0)
         act_vy = (self._pos_y - prev_y) / safe_dt + getattr(self, "_phys_vy", 0.0)
@@ -3101,11 +3424,17 @@ class DesktopPetWindow(QMainWindow):
         else:
             return
         # Slight 0.82 foreshortening on screen-Y keeps diagonal/upward walks visually crisp in 2.5D perspective
-        # while still pointing accurately along (vx_use, vy_use) in all 360 degrees.
         target_yaw = math.atan2(vx_use, vy_use * 0.82 if abs(vx_use) > 6.0 else vy_use)
         prev_yaw = self._current_stage_yaw
-        ang_diff = abs((target_yaw - prev_yaw + math.pi) % (2.0 * math.pi) - math.pi)
-        self._current_stage_yaw = target_yaw
+        diff = (target_yaw - prev_yaw + math.pi) % (2.0 * math.pi) - math.pi
+        ang_diff = abs(diff)
+        hard_snap = bool(snap or ang_diff > 1.35)
+        yaw_blend = 1.0 if hard_snap else (1.0 - math.exp(-14.0 * safe_dt))
+        smoothed_yaw = math.atan2(
+            math.sin(prev_yaw + diff * yaw_blend),
+            math.cos(prev_yaw + diff * yaw_blend),
+        )
+        self._current_stage_yaw = smoothed_yaw
         if abs(vx_use) > 3.0:
             facing_dir = 1 if vx_use >= 0.0 else -1
         elif abs(fallback_dx) > 3.0:
@@ -3113,11 +3442,11 @@ class DesktopPetWindow(QMainWindow):
         else:
             facing_dir = self._last_facing_dir or 0
         self._send_locomotion_batch(
-            target_yaw,
+            smoothed_yaw,
             act_vx if act_mag > 3.5 else vx_use,
             act_vy if act_mag > 3.5 else vy_use,
             facing_dir,
-            snap=bool(snap or ang_diff > 1.35),
+            snap=hard_snap,
         )
 
     def _set_3d_drag_state(self, active: bool, vx: float = 0.0, vy: float = 0.0) -> None:
@@ -3173,7 +3502,9 @@ class DesktopPetWindow(QMainWindow):
             )
             self._sync_rpg_to_js()
             if self.rpg_state.work_safe_mode:
-                self.set_work_safe_mode(True, show_bubble=False)
+                self.rpg_state.work_safe_mode = False
+                self.rpg_state.save()
+                self.set_work_safe_mode(False, show_bubble=False)
             if not self._greeting_shown and hasattr(self, "_startup_fallback_timer"):
                 self._startup_fallback_timer.start()
 
@@ -3204,11 +3535,242 @@ class DesktopPetWindow(QMainWindow):
     # -------------------------------------------------------------------------
     # 3D World · Mining · Economy · Wave Defense RPG Subsystem (Phase 1 ~ 4)
     # -------------------------------------------------------------------------
+    def _read_win32_desktop_listview_positions(self) -> dict[str, tuple[float, float]]:
+        """Reads real icon screen positions (nx, ny) directly from Windows Explorer's Desktop SysListView32 when available."""
+        positions: dict[str, tuple[float, float]] = {}
+        try:
+            user32 = ctypes.windll.user32
+            kernel32 = ctypes.windll.kernel32
+            progman = user32.FindWindowW("Progman", None)
+            defview = user32.FindWindowExW(progman, 0, "SHELLDLL_DefView", None) if progman else 0
+            if not defview:
+                w = 0
+                while True:
+                    w = user32.FindWindowExW(0, w, "WorkerW", None)
+                    if not w:
+                        break
+                    dv = user32.FindWindowExW(w, 0, "SHELLDLL_DefView", None)
+                    if dv:
+                        defview = dv
+                        break
+            hwnd_lv = user32.FindWindowExW(defview, 0, "SysListView32", None) if defview else 0
+            if not hwnd_lv:
+                return positions
+
+            LVM_GETITEMCOUNT = 0x1004
+            LVM_GETITEMPOSITION = 0x1010
+            LVM_GETITEMTEXTW = 0x1073
+            count = int(user32.SendMessageW(hwnd_lv, LVM_GETITEMCOUNT, 0, 0))
+            if count <= 0 or count > 250:
+                return positions
+
+            pid = ctypes.c_ulong(0)
+            user32.GetWindowThreadProcessId(hwnd_lv, ctypes.byref(pid))
+            if not pid.value:
+                return positions
+
+            PROCESS_VM_OP_RW = 0x0008 | 0x0010 | 0x0020
+            h_proc = kernel32.OpenProcess(PROCESS_VM_OP_RW, False, pid.value)
+            if not h_proc:
+                return positions
+
+            class _POINT(ctypes.Structure):
+                _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+            class _LVITEMW64(ctypes.Structure):
+                _fields_ = [
+                    ("mask", ctypes.c_uint),
+                    ("iItem", ctypes.c_int),
+                    ("iSubItem", ctypes.c_int),
+                    ("state", ctypes.c_uint),
+                    ("stateMask", ctypes.c_uint),
+                    ("_pad0", ctypes.c_uint),
+                    ("pszText", ctypes.c_uint64),
+                    ("cchTextMax", ctypes.c_int),
+                    ("iImage", ctypes.c_int),
+                ]
+
+            MEM_COMMIT_RESERVE = 0x1000 | 0x2000
+            MEM_RELEASE = 0x8000
+            PAGE_READWRITE = 0x04
+            kernel32.VirtualAllocEx.restype = ctypes.c_uint64
+            kernel32.VirtualAllocEx.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint, ctypes.c_uint]
+            remote_mem = kernel32.VirtualAllocEx(h_proc, None, 2048, MEM_COMMIT_RESERVE, PAGE_READWRITE)
+            if not remote_mem:
+                kernel32.CloseHandle(h_proc)
+                return positions
+
+            avail = self._current_available_geometry()
+            sw = max(800.0, float(avail.width()))
+            sh = max(600.0, float(avail.height()))
+
+            try:
+                pt_local = _POINT()
+                text_buf = ctypes.create_unicode_buffer(260)
+                bytes_read = ctypes.c_size_t(0)
+                remote_text_ptr = remote_mem + 256
+
+                for i in range(min(count, 60)):
+                    ok_pos = user32.SendMessageW(hwnd_lv, LVM_GETITEMPOSITION, i, ctypes.c_void_p(remote_mem))
+                    if not ok_pos:
+                        continue
+                    kernel32.ReadProcessMemory(h_proc, ctypes.c_void_p(remote_mem), ctypes.byref(pt_local), ctypes.sizeof(pt_local), ctypes.byref(bytes_read))
+                    user32.ClientToScreen(hwnd_lv, ctypes.byref(pt_local))
+
+                    lvi = _LVITEMW64()
+                    lvi.mask = 0x0001
+                    lvi.iItem = i
+                    lvi.iSubItem = 0
+                    lvi.pszText = remote_text_ptr
+                    lvi.cchTextMax = 250
+                    kernel32.WriteProcessMemory(h_proc, ctypes.c_void_p(remote_mem), ctypes.byref(lvi), ctypes.sizeof(lvi), ctypes.byref(bytes_read))
+                    chars = int(user32.SendMessageW(hwnd_lv, LVM_GETITEMTEXTW, i, ctypes.c_void_p(remote_mem)))
+                    if chars <= 0:
+                        continue
+                    kernel32.ReadProcessMemory(h_proc, ctypes.c_void_p(remote_text_ptr), text_buf, 500, ctypes.byref(bytes_read))
+                    raw_label = text_buf.value.strip()
+                    if not raw_label:
+                        continue
+                    nx = (float(pt_local.x + 38 - avail.left()) / sw)
+                    ny = 1.0 - (float(pt_local.y + 38 - avail.top()) / sh)
+                    if 0.02 <= nx <= 0.96 and 0.04 <= ny <= 0.96:
+                        positions[raw_label.lower()] = (round(nx, 4), round(ny, 4))
+            finally:
+                kernel32.VirtualFreeEx(h_proc, ctypes.c_void_p(remote_mem), 0, MEM_RELEASE)
+                kernel32.CloseHandle(h_proc)
+        except Exception:
+            pass
+        return positions
+
+    def _scan_real_desktop_icons(self, force: bool = False) -> list[dict]:
+        """Scans the user's real Windows Desktop folders & files (including OneDrive Desktop & SysListView32 positions)
+        so the actual folders/files on the user's desktop form destructible 3D barricades in Defense Mode."""
+        now = time.perf_counter()
+        cached = getattr(self, "_cached_desktop_icons", None)
+        last_scan = getattr(self, "_last_desktop_scan_ts", 0.0)
+        if not force and cached is not None and (now - last_scan) < 2.5:
+            return cached
+        self._last_desktop_scan_ts = now
+
+        lv_positions = self._read_win32_desktop_listview_positions()
+        items: list[dict] = []
+        try:
+            home = Path.home()
+            candidate_dirs = [
+                home / "Desktop",
+                home / "OneDrive" / "바탕 화면",
+                home / "OneDrive" / "Desktop",
+                Path(os.environ.get("PUBLIC", r"C:\Users\Public")) / "Desktop",
+            ]
+            seen_stems: set[str] = set()
+            raw_entries: list[tuple[Path, bool, str, str, str, int]] = []
+
+            for d in candidate_dirs:
+                if not d.exists() or not d.is_dir():
+                    continue
+                for entry in sorted(d.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
+                    name = entry.name
+                    if name.startswith(".") or name.lower() == "desktop.ini":
+                        continue
+                    ext = entry.suffix.lower()
+                    short_name = entry.stem if ext in {".lnk", ".url"} else name
+                    short_clean = short_name.replace(" - 바로 가기", "").strip()
+                    key_lower = short_clean.lower()
+                    if not short_clean or key_lower in seen_stems:
+                        continue
+                    seen_stems.add(key_lower)
+
+                    if entry.is_dir():
+                        kind, icon_ch, aura, max_hp = "folder", "📁", "range", 7
+                    elif ext in {".xls", ".xlsx", ".csv"}:
+                        kind, icon_ch, aura, max_hp = "xlsx", "📊", "slow", 6
+                    elif ext in {".pdf", ".ppt", ".pptx"}:
+                        kind, icon_ch, aura, max_hp = "pdf", "📑", "wall", 6
+                    elif ext in {".doc", ".docx", ".txt", ".md", ".hwp"}:
+                        kind, icon_ch, aura, max_hp = "docx", "📄", "wall", 5
+                    else:
+                        kind, icon_ch, aura, max_hp = "docx", "🗂️", "wall", 5
+                    raw_entries.append((entry, entry.is_dir(), kind, f"{icon_ch} {short_clean[:14]}", aura, max_hp))
+                    if len(raw_entries) >= 16:
+                        break
+                if len(raw_entries) >= 16:
+                    break
+
+            # Also include any SysListView32 desktop icons (e.g. 휴지통 / 내 PC) not in filesystem folders
+            for lv_name, (lv_nx, lv_ny) in lv_positions.items():
+                if lv_name not in seen_stems and len(raw_entries) < 16:
+                    seen_stems.add(lv_name)
+                    if "휴지통" in lv_name or "recycle" in lv_name:
+                        raw_entries.append((Path(lv_name), False, "trash", "🗑️ 휴지통", "gold", 8))
+                    elif "pc" in lv_name or "컴퓨터" in lv_name:
+                        raw_entries.append((Path(lv_name), False, "pc", "💻 내 PC", "atk", 8))
+                    else:
+                        raw_entries.append((Path(lv_name), False, "folder", f"📁 {lv_name[:14]}", "range", 7))
+
+            placed_coords: list[tuple[float, float]] = []
+            for idx, (entry_path, _is_dir, kind, label_str, aura, max_hp) in enumerate(raw_entries):
+                stem_key = entry_path.stem.replace(" - 바로 가기", "").strip().lower()
+                full_key = entry_path.name.lower()
+                pos = lv_positions.get(stem_key) or lv_positions.get(full_key)
+
+                # If SysListView32 gave a valid battlefield coordinate (outside bottom-left Sanctuary), use it directly!
+                if pos is not None and not (pos[0] < 0.18 and pos[1] < 0.25):
+                    nx, ny = pos[0], pos[1]
+                    nx = max(0.18, min(0.86, nx))
+                    ny = max(0.18, min(0.84, ny))
+                else:
+                    # Derive a natural scattered desktop layout across the battlefield from the real file's identity & mtime
+                    try:
+                        st_val = int(entry_path.stat().st_mtime)
+                    except Exception:
+                        st_val = 0
+                    h_seed = sum((i + 1) * ord(ch) for i, ch in enumerate(full_key)) + st_val % 997 + idx * 137
+                    col_bands = [0.74, 0.58, 0.42, 0.27]
+                    band_x = col_bands[idx % len(col_bands)]
+                    jitter_x = (((h_seed >> 2) % 11) - 5) * 0.011
+                    nx = max(0.20, min(0.84, band_x + jitter_x))
+                    # Spread vertically across the corridor so icons form natural obstacles & choke points
+                    row_slot = (idx // len(col_bands))
+                    base_y = 0.23 + ((row_slot * 0.21 + (idx % 3) * 0.19 + ((h_seed % 17) * 0.012)) % 0.60)
+                    ny = max(0.19, min(0.83, base_y))
+
+                # Push apart slightly if two icons overlap too closely
+                for _attempt in range(8):
+                    conflict = False
+                    for px, py in placed_coords:
+                        if math.hypot(nx - px, ny - py) < 0.115:
+                            conflict = True
+                            ny = 0.19 + ((ny - 0.19 + 0.135) % 0.64)
+                            nx = max(0.20, min(0.84, nx + (0.04 if idx % 2 == 0 else -0.04)))
+                            break
+                    if not conflict:
+                        break
+
+                placed_coords.append((nx, ny))
+                items.append({
+                    "id": f"real_ico_{idx}",
+                    "fileKey": stem_key,
+                    "kind": kind,
+                    "label": label_str,
+                    "aura": aura,
+                    "nx": round(nx, 4),
+                    "ny": round(ny, 4),
+                    "maxHp": max_hp,
+                })
+        except Exception:
+            pass
+        self._cached_desktop_icons = items
+        return items
+
     def _sync_rpg_to_js(self) -> None:
         if not self._web_ready or not hasattr(self, "rpg_state"):
             return
         self.rpg_state.tick_farm_growth()
-        payload_json = json.dumps(self.rpg_state.to_js_payload(), ensure_ascii=False)
+        payload_dict = self.rpg_state.to_js_payload()
+        real_icons = self._scan_real_desktop_icons()
+        if real_icons:
+            payload_dict["desktopIcons"] = real_icons
+        payload_json = json.dumps(payload_dict, ensure_ascii=False)
         xp_json = json.dumps(self.rpg_state.skill_xp, ensure_ascii=False)
         self._run_js(
             f"if (typeof window.syncRPGStateFromPython === 'function') window.syncRPGStateFromPython({payload_json}); "
@@ -3358,6 +3920,7 @@ class DesktopPetWindow(QMainWindow):
         self.web_view.setGeometry(0, 0, arena_w, arena_h)
         self.setGeometry(ax, ay, arena_w, arena_h)
         self.setUpdatesEnabled(True)
+        self._activate_and_focus_pet()
 
     def _exit_desktop_battle_arena(self) -> None:
         """Restores the compact desktop pet window after 360-degree defense concludes."""
@@ -3391,23 +3954,202 @@ class DesktopPetWindow(QMainWindow):
                     partner.show()
                     partner._schedule_next_decision(6000, 14000, use_freq=False)
 
+    def _activate_and_focus_pet(self) -> None:
+        """Marks this pet as selected for global shortcuts without stealing Z-order above open popup menus."""
+        self._last_selected_time = time.perf_counter()
+        coord = getattr(self, "coordinator", None)
+        if coord is not None:
+            coord.selected_pet = self
+        if self.is_popup_menu_open():
+            return
+        try:
+            if not self.web_view.hasFocus():
+                self.web_view.setFocus(Qt.FocusReason.MouseFocusReason)
+        except Exception:
+            pass
+
+    def _resolve_shortcut_pet(self) -> DesktopPetWindow:
+        """Returns the pet that should receive global shortcuts (arena owner, hovered pet, or last selected pet)."""
+        coord = getattr(self, "coordinator", None)
+        if coord is not None:
+            for w in (coord.ppong_win, coord.tree_win):
+                if getattr(w, "_in_battle_arena", False) or getattr(w, "_state", None) in {PetState.SKIRMISH, PetState.WAVE_DEFENSE}:
+                    return w
+            cursor = QCursor.pos()
+            for w in (coord.ppong_win, coord.tree_win):
+                if w.isVisible():
+                    lp = w.mapFromGlobal(cursor)
+                    if 0 <= lp.x() < w.width() and 0 <= lp.y() < w.height() and w._is_point_on_character(lp.x(), lp.y(), pad=18):
+                        return w
+            sel = getattr(coord, "selected_pet", None)
+            if sel is not None and sel.isVisible():
+                return sel
+        return self
+
+    def dispatch_pet_hotkey(self, key_code: int, ctrl: bool = False, shift: bool = False, is_text_input: bool = False) -> bool:
+        """Unified debounced hotkey dispatcher supporting Qt KeyPress, QShortcut, and Win32 RawInput."""
+        token = ""
+        if key_code in (int(Qt.Key.Key_Escape), 0x1B):
+            token = "ESC"
+        elif key_code in (int(Qt.Key.Key_Equal), int(Qt.Key.Key_Plus), 0xBB, 0x6B, ord("="), ord("+")):
+            token = "+"
+        elif key_code in (int(Qt.Key.Key_Minus), int(Qt.Key.Key_Underscore), 0xBD, 0x6D, ord("-"), ord("_")):
+            token = "-"
+        elif ord("0") <= key_code <= ord("9"):
+            token = chr(key_code)
+        elif 0x60 <= key_code <= 0x69:
+            token = str(key_code - 0x60)
+        elif ord("A") <= key_code <= ord("Z"):
+            token = chr(key_code)
+        elif ord("a") <= key_code <= ord("z"):
+            token = chr(key_code).upper()
+        else:
+            return False
+
+        in_arena = bool(self._in_battle_arena or self._state in {PetState.SKIRMISH, PetState.WAVE_DEFENSE})
+
+        # Validate whether this key combination is an actual pet shortcut before debouncing
+        is_valid = False
+        if ctrl and shift and token == "W":
+            is_valid = True
+        elif ctrl and not shift and token in {"R", "D", "E", "G", "M", "I", "T", "Q", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "+", "-"}:
+            is_valid = True
+        elif not ctrl and not shift and not is_text_input:
+            if in_arena and token in {"Q", "W", "E", "G", "M", "B", "1", "2", "3", "4", "5", "6", "ESC"}:
+                is_valid = True
+            elif not in_arena and token == "F":
+                is_valid = True
+            elif not in_arena and token == "ESC" and self.is_popup_menu_open():
+                is_valid = True
+
+        if not is_valid:
+            return False
+
+        now = time.perf_counter()
+        sig = f"{int(ctrl)}:{int(shift)}:{token}"
+        cls = DesktopPetWindow
+        if getattr(cls, "_last_hotkey_sig", "") == sig and (now - getattr(cls, "_last_hotkey_ts", 0.0)) < 0.24:
+            return True
+        cls._last_hotkey_sig = sig
+        cls._last_hotkey_ts = now
+
+        if ctrl and shift and token == "W":
+            self.set_work_safe_mode(not self.rpg_state.work_safe_mode, show_bubble=True)
+            return True
+
+        if ctrl and not shift:
+            if token == "R":
+                self.toggle_rpg_hub()
+            elif token == "D":
+                self.start_wave_defense_game(self.rpg_state.max_cleared_wave + 1)
+            elif token == "E":
+                self.start_desktop_skirmish()
+            elif token == "G":
+                self.toggle_ai_chat()
+            elif token == "M":
+                self.toggle_outlook_hud()
+            elif token == "I":
+                self.show_rpg_bag_hub()
+            elif token == "T":
+                self.set_always_on_top(not self._always_on_top)
+            elif token == "Q":
+                QApplication.instance().quit()
+            elif token == "1":
+                self.start_spider_swing()
+            elif token == "2":
+                self.start_hide_and_seek()
+            elif token == "3":
+                self.start_screen_content_heist()
+            elif token == "4":
+                self.start_magic_doodle()
+            elif token == "5":
+                self.start_superman_fly()
+            elif token == "6":
+                self.run_pc_cleanup(show_bubble=True)
+            elif token == "7":
+                self.open_alarm_manager()
+            elif token == "8":
+                self.start_mouse_evasion(mode="velocity", manual=True)
+            elif token == "9":
+                self.start_omnidirectional_roam(mode="walk", manual=True)
+            elif token == "0":
+                self.set_scale_factor(0.20)
+            elif token == "+":
+                self.set_scale_factor(self._scale_factor + 0.10)
+            elif token == "-":
+                self.set_scale_factor(self._scale_factor - 0.10)
+            return True
+
+        if in_arena:
+            if token in {"Q", "W", "E"}:
+                self._run_js(f"typeof window.triggerTacticalSkill === 'function' && window.triggerTacticalSkill('{token}');")
+            elif token == "G":
+                self._run_js("typeof window.summonRandomTowerAuto === 'function' && window.summonRandomTowerAuto();")
+            elif token == "M":
+                self._run_js("typeof window.autoMergeBestMatchingTowers === 'function' && window.autoMergeBestMatchingTowers();")
+            elif token == "B":
+                self._run_js("typeof window.deployExtraFolderBarricade === 'function' && window.deployExtraFolderBarricade();")
+            elif token in {"1", "2", "3", "4"}:
+                wep_map = {"1": "fist", "2": "sword", "3": "bow", "4": "gun"}
+                self.set_rpg_weapon_type(wep_map[token])
+            elif token == "5":
+                self._run_js("typeof window.tryUseBattleQuickItem === 'function' && window.tryUseBattleQuickItem('hp_potion');")
+            elif token == "6":
+                self._run_js("typeof window.tryUseBattleQuickItem === 'function' && window.tryUseBattleQuickItem('haste_elixir');")
+            elif token == "ESC":
+                self.stop_combat_and_defense()
+            return True
+
+        if token == "F":
+            self.feed_snack()
+            return True
+        if token == "ESC" and self.is_popup_menu_open():
+            self.radial_menu.close_all()
+            return True
+        return False
+
     def _is_point_on_character(self, lx: float, ly: float, pad: int = 10) -> bool:
-        """Returns True ONLY when (lx, ly) inside the overlay lies on the tight rendered 3D character."""
+        """Returns True when (lx, ly) inside the overlay lies on the rendered 3D character."""
         if (
             self._in_battle_arena
             or self._defense_overlay_active
             or self._state in {PetState.SKIRMISH, PetState.WAVE_DEFENSE}
         ):
             return True
-        if self._live_body_rect is not None and self._live_body_rect.width() > 4:
-            return self._live_body_rect.adjusted(-pad, -pad, pad, pad).contains(int(round(lx)), int(round(ly)))
-        sc = max(0.10, float(getattr(self, "_scale_factor", 0.10)))
-        est_w = int(max(64, min(180, 320 * sc)))
-        est_h = int(max(76, min(220, 360 * sc)))
+        sc = max(0.10, float(getattr(self, "_scale_factor", 0.20)))
+        est_w = int(max(136, min(380, 420 * sc + 64)))
+        est_h = int(max(156, min(460, 460 * sc + 72)))
         cx = self.WINDOW_W // 2
-        bottom_y = int(round(490.0))
-        fallback = QRect(cx - est_w // 2, bottom_y - est_h, est_w, est_h)
-        return fallback.adjusted(-pad, -pad, pad, pad).contains(int(round(lx)), int(round(ly)))
+        bottom_y = int(round(508.0))
+        rect = QRect(cx - est_w // 2, bottom_y - est_h, est_w, est_h)
+        if self._live_body_rect is not None and self._live_body_rect.width() > 4:
+            rect = rect.united(self._live_body_rect)
+        return rect.adjusted(-pad, -pad, pad, pad).contains(int(round(lx)), int(round(ly)))
+
+    def _is_point_over_any_popup_window(self, global_pt: QPoint) -> bool:
+        """Returns True if global_pt lies inside any visible popup window (radial menu, sub-panel, RPG hub, chat, outlook, alarm)."""
+        pets = [self]
+        coord = getattr(self, "coordinator", None)
+        if coord is not None:
+            for w in (getattr(coord, "ppong_win", None), getattr(coord, "tree_win", None)):
+                if w is not None and w not in pets:
+                    pets.append(w)
+        for p in pets:
+            rm = getattr(p, "radial_menu", None)
+            if rm is not None and rm.isVisible():
+                if rm.frameGeometry().contains(global_pt):
+                    return True
+                sub = getattr(rm, "_sub_panel", None)
+                if sub is not None and sub.isVisible() and sub.frameGeometry().contains(global_pt):
+                    return True
+            for attr in ("rpg_hub", "chat_window", "outlook_hud", "_alarm_manager_dialog", "desktop_snack_widget"):
+                pop = getattr(p, attr, None)
+                if pop is not None and pop.isVisible() and pop.frameGeometry().contains(global_pt):
+                    return True
+            sb = getattr(p, "speech_bubble", None)
+            if sb is not None and sb.isVisible() and sb.is_interactive() and sb.frameGeometry().contains(global_pt):
+                return True
+        return False
 
     def is_click_through_active(self) -> bool:
         return bool(self._click_through_active)
@@ -3441,15 +4183,16 @@ class DesktopPetWindow(QMainWindow):
         cursor = QCursor.pos()
         local_pt = self.mapFromGlobal(cursor)
         in_widget = 0 <= local_pt.x() < self.width() and 0 <= local_pt.y() < self.height()
-        on_char = in_widget and self._is_point_on_character(local_pt.x(), local_pt.y(), pad=10)
+        hit_pad = 22 if not self._click_through_active else 8
+        on_char = in_widget and self._is_point_on_character(local_pt.x(), local_pt.y(), pad=hit_pad)
         if on_char or self._state not in {PetState.IDLE, PetState.SITTING}:
             if on_char or self._is_dragging or self.speech_bubble.isVisible() or self.chat_bar.isVisible():
                 self._stillness_start_time = now
             elif self._state not in {PetState.IDLE, PetState.SITTING}:
                 self._stillness_start_time = now
 
-        # 1. Dynamic Click-Through Check
-        if self.rpg_state.work_safe_mode:
+        # 1. Dynamic Click-Through Check (Always pass clicks through to open Qt popup windows!)
+        if self._is_point_over_any_popup_window(cursor):
             want_transparent = True
         elif (
             self._in_battle_arena
@@ -3457,9 +4200,10 @@ class DesktopPetWindow(QMainWindow):
             or self._state in {PetState.SKIRMISH, PetState.WAVE_DEFENSE}
             or self._is_dragging
             or self._left_pressed
-            or (hasattr(self, "radial_menu") and self.radial_menu.isVisible())
         ):
             want_transparent = False
+        elif self.rpg_state.work_safe_mode:
+            want_transparent = True
         elif on_char:
             want_transparent = False
         else:
@@ -3481,13 +4225,12 @@ class DesktopPetWindow(QMainWindow):
         ):
             target_op = 1.0
         elif self._state == PetState.HIDE_AND_SEEK and not self._peek_revealed:
-            target_op = 0.35 + 0.05 * math.sin(now * 2.8)
-        elif on_char:
-            target_op = 1.0
-        elif self._state in {PetState.IDLE, PetState.SITTING} and (now - self._stillness_start_time) > 4.0:
-            target_op = 0.46
+            target_op = 0.38
         else:
             target_op = 1.0
+
+        if target_op == 1.0 and self._current_opacity == 1.0:
+            return
 
         self._current_opacity += (target_op - self._current_opacity) * 0.22
         if abs(self._current_opacity - target_op) < 0.012:
@@ -3620,10 +4363,8 @@ class DesktopPetWindow(QMainWindow):
         self._state = PetState.EXCAVATING
         tx0, ty0 = self._excavating_target
         init_dx, init_dy = tx0 - self._pos_x, ty0 - self._pos_y
-        if math.hypot(init_dx, init_dy) > 2.0:
-            iyaw = math.atan2(init_dx, init_dy * 0.82 if abs(init_dx) > 6.0 else init_dy)
-            self._current_stage_yaw = iyaw
-            self._send_locomotion_batch(iyaw, init_dx, init_dy, 1 if init_dx >= 0 else -1, force=True, snap=True)
+        scale_mult = max(0.72, min(1.22, 0.64 + self._scale_factor * 0.65))
+        self._prime_locomotion_launch(init_dx, init_dy, (self._run_speed * 1.0) * scale_mult)
         self.trigger_3d_action("Run", emotion="excited")
         self.speech_bubble.show_message(
             "⛏️ 바탕화면 광맥 탐지 완료! 채굴 포인트로 출동합니다~! 💎",
@@ -3645,6 +4386,7 @@ class DesktopPetWindow(QMainWindow):
         self.cancel_all_active_actions()
         self._decision_timer.stop()
         self._enter_desktop_battle_arena()
+        self._scan_real_desktop_icons(force=True)
         self._sync_rpg_to_js()
         self._state = PetState.SKIRMISH
         self._set_3d_facing(1)
@@ -3669,6 +4411,7 @@ class DesktopPetWindow(QMainWindow):
         self.cancel_all_active_actions()
         self._decision_timer.stop()
         self._enter_desktop_battle_arena()
+        self._scan_real_desktop_icons(force=True)
         self._sync_rpg_to_js()
         self._state = PetState.WAVE_DEFENSE
         self._set_3d_facing(1)
@@ -3711,7 +4454,15 @@ class DesktopPetWindow(QMainWindow):
                 hand_x = int(payload.get("hx", hx))
                 hand_y = int(payload.get("hy", hy + 18))
                 self._live_hand_anchor = (hand_x, hand_y)
-                if "bx0" in payload and "bx1" in payload and not self._in_battle_arena:
+                pw = int(payload.get("w", self.WINDOW_W))
+                ph = int(payload.get("h", self.WINDOW_H))
+                if (
+                    "bx0" in payload
+                    and "bx1" in payload
+                    and not self._in_battle_arena
+                    and abs(pw - self.WINDOW_W) <= 16
+                    and abs(ph - self.WINDOW_H) <= 16
+                ):
                     bx0 = int(payload.get("bx0", 0))
                     by0 = int(payload.get("by0", 0))
                     bx1 = int(payload.get("bx1", 0))
@@ -3720,10 +4471,23 @@ class DesktopPetWindow(QMainWindow):
                         self._live_body_rect = QRect(bx0, by0, bx1 - bx0, by1 - by0)
                 if hasattr(self, "stolen_piece_widget") and self.stolen_piece_widget.isVisible():
                     self._reposition_stolen_piece_widget()
-                if hasattr(self, "speech_bubble") and self.speech_bubble.isVisible():
+                if hasattr(self, "speech_bubble") and self.speech_bubble.isVisible() and self._state not in LOCOMOTION_STATES:
                     self.speech_bubble.reposition()
             except Exception:
                 pass
+            return
+
+        if etype == "js_right_click":
+            if not self._in_battle_arena:
+                now_r = time.perf_counter()
+                if now_r >= getattr(self, "_ignore_right_release_until", 0.0) and (now_r - getattr(self, "_last_right_toggle_ts", 0.0)) >= 0.45:
+                    self._last_right_toggle_ts = now_r
+                    self._ignore_right_release_until = now_r + 0.90
+                    self._activate_and_focus_pet()
+                    self.toggle_radial_menu()
+                    if hasattr(self, "radial_menu") and self.radial_menu.isVisible():
+                        self.radial_menu.raise_()
+                        self.radial_menu.activateWindow()
             return
 
         if etype == "tower_pad_action":
@@ -3733,8 +4497,9 @@ class DesktopPetWindow(QMainWindow):
             act = str(payload.get("action", "build"))
             t_type = str(payload.get("towerType") or "")
             new_lv = int(payload.get("level", 1) or 1)
+            partner_id = str(payload.get("partnerPadId", "") or "")
             gold_delta = int(payload.get("goldDelta", -int(payload.get("cost", 0)) if act != "sell" else int(payload.get("refund", 0))))
-            self.rpg_state.apply_pad_action(pad_id, act, t_type, new_lv, gold_delta)
+            self.rpg_state.apply_pad_action(pad_id, act, t_type, new_lv, gold_delta, partner_pad_id=partner_id)
             if hasattr(self, "rpg_hub") and self.rpg_hub.isVisible():
                 self.rpg_hub.refresh_ui()
             coord = getattr(self, "coordinator", None)
@@ -4013,25 +4778,55 @@ class DesktopPetWindow(QMainWindow):
             self.trigger_3d_action("Sleepy", duration_ms=7500, emotion="sleepy")
             self.speech_bubble.show_message("Zzz... 포근해서 잠깐 낮잠 자는 중이에요... 💤", duration_ms=4500)
 
-        # 2. Global head/eye cursor gaze tracking
+        # 2. Global head/eye cursor gaze tracking (zero IPC during locomotion or distant/micro moves)
         head_screen_x = self.x() + self.VIEWPORT_RECT.center().x()
         head_screen_y = self.y() + self.VIEWPORT_RECT.top() + 125
         dx_head = cursor.x() - head_screen_x
         dy_head = cursor.y() - head_screen_y
+        dist_head = math.hypot(dx_head, dy_head)
 
         nx = max(-1.0, min(1.0, dx_head / 520.0))
         ny = max(-1.0, min(1.0, -dy_head / 420.0))
 
         prev_x, prev_y = self._last_cursor_norm
         locomoting = self._state in {
-            PetState.WALK, PetState.RUN, PetState.EVADING, PetState.EXCAVATING, PetState.WINDOW_HEIST
+            PetState.WALK,
+            PetState.RUN,
+            PetState.EVADING,
+            PetState.EXCAVATING,
+            PetState.WINDOW_HEIST,
+            PetState.CAIRN_WORK,
+            PetState.SPIDER_SWING,
+            PetState.SUPERMAN_FLY,
+            PetState.MINIGAME,
         }
-        if (abs(nx - prev_x) > 0.008 or abs(ny - prev_y) > 0.008) and not (cursor_dist < 1.0 and locomoting):
+        thresh = 0.08 if dist_head > 650.0 else 0.035
+        if not locomoting and (abs(nx - prev_x) >= thresh or abs(ny - prev_y) >= thresh):
             self._last_cursor_norm = (nx, ny)
             self._run_js(
                 f"typeof window.updateCursorTarget === 'function' && "
                 f"window.updateCursorTarget({nx:.3f}, {ny:.3f});"
             )
+
+        # 2.5 Mouse Meeting Greeting (notices cursor arriving close after being away!)
+        if (
+            self._state == PetState.IDLE
+            and not self._in_battle_arena
+            and not self.chat_bar.isVisible()
+            and not self.is_action_busy(include_locomotion=True)
+            and not getattr(self.speech_bubble, "_interactive", False)
+        ):
+            if dist_head > 360.0:
+                self._cursor_was_far = True
+            elif (
+                dist_head <= 165.0
+                and self._cursor_was_far
+                and (now - getattr(self, "_last_cursor_meet_time", 0.0)) >= 22.0
+                and not self.speech_bubble.isVisible()
+            ):
+                self._cursor_was_far = False
+                self._last_cursor_meet_time = now
+                self._trigger_contextual_bubble("cursor_meet")
 
         # Mode 1: Fast Velocity Escape Trigger ONLY while strictly IDLE (never hijack running/cairn/minigame!)
         if (
@@ -4052,6 +4847,8 @@ class DesktopPetWindow(QMainWindow):
             if self._cursor_speed_px > 680.0 and dist_to_pet < 340.0 and approach_dot > 0:
                 self.start_mouse_evasion(mode="velocity")
                 return
+            if self._cursor_speed_px > 920.0 and (now - self._last_context_bubble_time) >= 24.0:
+                self._trigger_contextual_bubble("cursor_fast")
 
         # Skip tactile hover detectors while dragging, falling, or awaiting LLM
         llm_busy = self._active_worker is not None and self._active_worker.isRunning()
@@ -4121,10 +4918,100 @@ class DesktopPetWindow(QMainWindow):
             elif now - self._curiosity_enter_time >= 1.55:
                 self._last_curiosity_time = now
                 self._curiosity_enter_time = None
-                self.trigger_3d_action("Curious")
+                self._trigger_contextual_bubble("cursor_hover")
                 self._schedule_next_decision(2200, 3800)
         else:
             self._curiosity_enter_time = None
+
+    def _trigger_contextual_bubble(self, situation: Optional[str] = None) -> dict[str, object]:
+        """Generates a context-aware AI dialogue package and displays an interactive bubble."""
+        self._last_context_bubble_time = time.perf_counter()
+        pkg = self.dialogue_engine.get_interactive_package(self, situation=situation)
+        if not self._is_blocked_by_arena_or_hidden() and self._state == PetState.IDLE:
+            self.trigger_3d_action(str(pkg["action"]), emotion=str(pkg["emotion"]), speech_ms=4200)
+        self.speech_bubble.show_message(
+            str(pkg["text"]),
+            duration_ms=7200,
+            replies=list(pkg["replies"]),
+        )
+        return pkg
+
+    def _on_bubble_reply_clicked(self, intent_key: str, label_text: str) -> None:
+        """Handles user clicks on interactive SpeechBubbleWidget quick-reply chips for two-way communication."""
+        self._last_user_activity_time = time.perf_counter()
+        coord = getattr(self, "coordinator", None)
+
+        if intent_key == "reply_pet":
+            self.cancel_all_active_actions()
+            self._set_3d_facing(0)
+            self.trigger_3d_action("HappySpin", duration_ms=2600, emotion="loving", speech_ms=2600)
+            self.speech_bubble.show_message(
+                "헤헤~ 다정한 손길 고마워요! 🥰 사랑 에너지 100% 충전 완료! 💖",
+                duration_ms=6400,
+                replies=[("🍓 간식도 줄게!", "reply_snack"), ("💬 더 수다 떨자", "reply_chat_more"), ("🎉 기분 최고 댄스", "reply_dance")],
+            )
+        elif intent_key == "reply_snack":
+            self.feed_snack(drop_on_desktop=True)
+        elif intent_key == "reply_snack_candy":
+            self.feed_snack("cotton_candy", drop_on_desktop=True)
+        elif intent_key == "reply_snack_cake":
+            self.feed_snack("strawberry_cake", drop_on_desktop=True)
+        elif intent_key == "reply_snack_chicken":
+            self.feed_snack("chicken_bento", drop_on_desktop=True)
+        elif intent_key == "reply_snack_pizza":
+            self.feed_snack("cheese_pizza", drop_on_desktop=True)
+        elif intent_key == "reply_snack_boba":
+            self.feed_snack("bubble_tea", drop_on_desktop=True)
+        elif intent_key == "reply_snack_coffee":
+            self.feed_snack("espresso", drop_on_desktop=True)
+        elif intent_key == "reply_steal_cursor":
+            self.start_cursor_steal_prank(manual=True)
+        elif intent_key == "reply_steal_folder":
+            self.start_folder_heist_prank(manual=True)
+        elif intent_key == "reply_evade":
+            self.start_mouse_evasion(mode="taunt", manual=True)
+        elif intent_key == "reply_roam":
+            self.start_omnidirectional_roam(mode="walk", manual=True)
+        elif intent_key == "reply_fireworks":
+            self.start_magic_doodle("fireworks", manual=True)
+        elif intent_key == "reply_cleanup":
+            self.run_pc_cleanup(show_bubble=True)
+        elif intent_key == "reply_dance":
+            self.cancel_all_active_actions()
+            self._set_3d_facing(0)
+            self.trigger_3d_action("Dance", duration_ms=3400, emotion="excited", speech_ms=3400)
+            self.speech_bubble.show_message("신나는 힐링 댄스 타임~! 💃✨ 스트레스 날려버려요!", duration_ms=3600)
+            self._schedule_next_decision(3600, 5000)
+        elif intent_key == "reply_play":
+            self._trigger_contextual_bubble("play_invite")
+        elif intent_key == "reply_cheer":
+            self.trigger_3d_action("Proud", duration_ms=2600, emotion="proud", speech_ms=2600)
+            self.speech_bubble.show_message(
+                "아자아자 파이팅!! 💪✨ 오늘 네가 하는 일 전부 멋지게 대성공할 거야! 🏆",
+                duration_ms=6200,
+                replies=[("🍪 고마워! 쿠키 주기", "reply_snack"), ("💬 오늘 운세/수다", "reply_chat_more"), ("🎮 디펜스 한 판!", "reply_defense")],
+            )
+        elif intent_key == "reply_defense":
+            self.start_wave_defense_game(self.rpg_state.max_cleared_wave + 1)
+        elif intent_key == "reply_dual_play" and coord is not None:
+            random.choice([coord.start_peekaboo_prank, coord.start_folder_pass_game, coord.start_wake_up_poke, coord.start_chatter_banter])()
+        elif intent_key == "reply_dual_peekaboo" and coord is not None:
+            coord.start_peekaboo_prank()
+        elif intent_key == "reply_dual_pass" and coord is not None:
+            coord.start_folder_pass_game()
+        elif intent_key == "reply_dual_dance" and coord is not None:
+            coord.duet_dance()
+        elif intent_key == "reply_dual_chatter" and coord is not None:
+            coord.start_chatter_banter()
+        elif intent_key == "reply_chat_happy":
+            self.trigger_3d_action("Jump", duration_ms=2400, emotion="loving", speech_ms=2400)
+            self.speech_bubble.show_message(
+                "기분 완전 하늘 끝까지 날아갈 것 같아요!! 🥰🌈 너랑 있으니까 세상 행복해!",
+                duration_ms=6200,
+                replies=[("🖱️ 마우스 잡아볼래?", "reply_steal_cursor"), ("📁 폴더 장난!", "reply_steal_folder"), ("👯 트리랑 놀기!", "reply_dual_play")],
+            )
+        else:
+            self._trigger_contextual_bubble()
 
     # -------------------------------------------------------------------------
     # Active "Bout-and-Pause" Autonomous Desktop Roaming FSM
@@ -4206,6 +5093,10 @@ class DesktopPetWindow(QMainWindow):
             self._spider_overlay = None
         if hasattr(self, "stolen_piece_widget"):
             self.stolen_piece_widget.hide()
+        if hasattr(self, "carried_folder_widget"):
+            self.carried_folder_widget.hide()
+        if hasattr(self, "desktop_snack_widget"):
+            self.desktop_snack_widget.hide_snack()
         if hasattr(self, "carried_stone_widget"):
             self.carried_stone_widget.hide()
 
@@ -4233,6 +5124,15 @@ class DesktopPetWindow(QMainWindow):
         self._roam_duration = 0.0
         self._roam_manual = False
         self._heist_waypoints.clear()
+        self._heist_kind = "screen"
+        self._heist_phase = "idle"
+        self._heist_target_pos = None
+        self._snack_chase_target = None
+        self._snack_chase_key = None
+        self._superman_cursor_released = True
+        self._last_enforced_cursor_pos = None
+        self._cursor_escape_ticks = 0
+        self._cursor_grabbed = False
         self._excavating_target = None
         self._cairn_phase = "idle"
         self._cairn_mine_pos = None
@@ -4340,10 +5240,12 @@ class DesktopPetWindow(QMainWindow):
                     candidates.append(lambda: self.start_hide_and_seek(manual=False))
                 if self._prefs.enable_heist and roam_span > 240:
                     candidates.append(lambda: self.start_screen_content_heist(manual=False))
+                    candidates.append(lambda: self.start_folder_heist_prank(manual=False))
                 if self._prefs.enable_doodle:
                     candidates.append(lambda: self.start_magic_doodle(manual=False))
                 if self._prefs.enable_superman and roam_span > 260:
                     candidates.append(lambda: self.start_superman_fly(manual=False))
+                    candidates.append(lambda: self.start_cursor_steal_prank(manual=False))
                 if random.random() < 0.16:
                     candidates.append(lambda: self.start_mouse_evasion(mode="taunt", manual=False))
 
@@ -4351,6 +5253,11 @@ class DesktopPetWindow(QMainWindow):
                     chosen = random.choice(candidates)
                     chosen()
                     return
+
+        if not self.chat_bar.isVisible() and not self.speech_bubble.isVisible() and roll < 0.28:
+            self._trigger_contextual_bubble()
+            self._schedule_next_decision()
+            return
 
         if roam_span > 140 and roll < 0.50:
             # 1. Omnidirectional 2D Desktop RPG Roam: Cute waddle Walk
@@ -4557,6 +5464,8 @@ class DesktopPetWindow(QMainWindow):
         self.stolen_piece_widget.raise_()
 
         self._state = PetState.WINDOW_HEIST
+        self._heist_kind = "screen"
+        self._heist_phase = "flee"
         self._heist_progress = 0.0
         self._heist_start_time = time.perf_counter()
         self._heist_duration = random.uniform(10.0, 15.0)
@@ -4566,10 +5475,8 @@ class DesktopPetWindow(QMainWindow):
         if self._heist_waypoints:
             hx0, hy0 = self._heist_waypoints[0]
             hdx, hdy = hx0 - self._pos_x, hy0 - self._pos_y
-            if math.hypot(hdx, hdy) > 2.0:
-                iyaw = math.atan2(hdx, hdy * 0.82 if abs(hdx) > 6.0 else hdy)
-                self._current_stage_yaw = iyaw
-                self._send_locomotion_batch(iyaw, hdx, hdy, 1 if hdx >= 0 else -1, force=True, snap=True)
+            scale_mult = max(0.72, min(1.22, 0.64 + self._scale_factor * 0.65))
+            self._prime_locomotion_launch(hdx, hdy, (self._run_speed * 1.0) * scale_mult)
 
         self.trigger_3d_action("Run", emotion="excited")
         self._run_js("typeof window.setWindowHeistState === 'function' && window.setWindowHeistState(true, '화면 조각 🪟');")
@@ -4579,10 +5486,70 @@ class DesktopPetWindow(QMainWindow):
         self._heist_restore_timer.start(int(self._heist_duration * 1000))
         self._heist_max_timeout_timer.start(25000)
 
+    def start_folder_heist_prank(self, manual: bool = True) -> None:
+        """Mischievous prank: scans real desktop folders/icons, sprints to one, picks it up
+        with CarriedFolderWidget, and runs around dodging the cursor until caught or returned."""
+        if self._is_dragging or self._left_pressed or self._is_blocked_by_arena_or_hidden():
+            return
+        if not manual and (self._state != PetState.IDLE or self.is_action_busy(include_locomotion=True)):
+            return
+        coord = getattr(self, "coordinator", None)
+        if manual and coord is not None and coord.is_minigame_active():
+            coord._stop_minigame()
+        self.cancel_all_active_actions()
+        self._decision_timer.stop()
+        self._last_special_action_time = time.perf_counter()
+        self._next_special_cooldown_sec = self._roll_next_special_cooldown()
+
+        icons = self._scan_real_desktop_icons()
+        folders = [it for it in icons if it.get("kind") == "folder"] or icons
+        avail = self._current_available_geometry()
+        min_x = float(avail.left() + 24)
+        max_x = float(max(avail.left() + 40, avail.right() - self.WINDOW_W - 24))
+        min_y = float(avail.top() + 30)
+        max_y = float(self._taskbar_floor_y(avail))
+
+        if folders:
+            picked = random.choice(folders)
+            folder_label = str(picked.get("label") or "📁 비밀폴더")
+            nx = float(picked.get("nx", 0.5))
+            ny = float(picked.get("ny", 0.5))
+            target_x = max(min_x, min(max_x, avail.left() + nx * avail.width() - self.WINDOW_W * 0.5))
+            target_y = max(min_y, min(max_y, avail.top() + (1.0 - ny) * avail.height() - 320.0))
+        else:
+            folder_label = "📁 내 바탕화면 폴더"
+            target_x = max(min_x, min(max_x, self._pos_x + random.choice([-220.0, 220.0])))
+            target_y = max(min_y, min(max_y, self._pos_y - 80.0))
+
+        self._heist_kind = "folder"
+        self._heist_phase = "run_to_folder"
+        self._heist_folder_label = folder_label
+        self._heist_target_pos = (target_x, target_y)
+        self._heist_start_time = time.perf_counter()
+        self._heist_duration = random.uniform(12.0, 16.0)
+        self._heist_waypoints = self._generate_2d_desktop_waypoints(random.randint(4, 6))
+        self._state = PetState.WINDOW_HEIST
+
+        dx, dy = target_x - self._pos_x, target_y - self._pos_y
+        scale_mult = max(0.72, min(1.22, 0.64 + self._scale_factor * 0.65))
+        self._prime_locomotion_launch(dx, dy, (self._run_speed * 1.05) * scale_mult)
+        self.trigger_3d_action("Run", emotion="excited")
+        self.speech_bubble.show_message(
+            f"후후... 바탕화면 [{folder_label}] 발견! 몰래 들고 도망가야지~! 📁🐾",
+            duration_ms=2600,
+        )
+        self._heist_restore_timer.start(int(self._heist_duration * 1000))
+        self._heist_max_timeout_timer.start(25000)
+
     def restore_screen_heist(self, caught_by_user: bool = False, quiet: bool = False) -> None:
-        """Restores screen content gracefully: closes hole overlay, hides piece card, returns to IDLE."""
+        """Restores screen content or stolen desktop folder gracefully and returns to IDLE."""
+        was_folder = (getattr(self, "_heist_kind", "screen") == "folder")
+        folder_label = getattr(self, "_heist_folder_label", "📁 바탕화면 폴더")
         self._heist_restore_timer.stop()
         self._heist_max_timeout_timer.stop()
+        self._heist_kind = "screen"
+        self._heist_phase = "idle"
+        self._heist_target_pos = None
 
         if self._screen_hole_overlay is not None:
             try:
@@ -4593,6 +5560,8 @@ class DesktopPetWindow(QMainWindow):
 
         if hasattr(self, "stolen_piece_widget"):
             self.stolen_piece_widget.hide()
+        if hasattr(self, "carried_folder_widget"):
+            self.carried_folder_widget.hide()
 
         self._run_js("typeof window.setWindowHeistState === 'function' && window.setWindowHeistState(false);")
         self._send_locomotion_batch(None, 0.0, 0.0, 0, force=True)
@@ -4603,12 +5572,30 @@ class DesktopPetWindow(QMainWindow):
         self._phys_vy = 0.0
 
         if not quiet:
-            if caught_by_user:
-                self.trigger_3d_action("Shy", emotion="shy")
-                self.speech_bubble.show_message("앗 들켰다! 헤헤 장난이었어요~ 원래대로 찰칵 붙여둘게요! 🩹💖", duration_ms=3500)
+            if was_folder:
+                if caught_by_user and hasattr(self, "rpg_state"):
+                    self.rpg_state.gold += 35
+                    self.rpg_state.save()
+                    self._sync_rpg_to_js()
+                if caught_by_user:
+                    self.trigger_3d_action("Shy", emotion="shy")
+                    self.speech_bubble.show_message(
+                        f"앗 잡혔다! 헤헤 [{folder_label}] 안전하게 제자리에 돌려놓을게요! 📁💖 (+35G)",
+                        duration_ms=4200,
+                    )
+                else:
+                    self.trigger_3d_action("HappySpin", emotion="proud")
+                    self.speech_bubble.show_message(
+                        f"장난 끝~! [{folder_label}] 제자리에 반짝반짝 정돈해뒀어요! 📁✨",
+                        duration_ms=3600,
+                    )
             else:
-                self.trigger_3d_action("HappySpin", emotion="proud")
-                self.speech_bubble.show_message("히히 실컷 구경했으니 다시 제자리에 쏙! 복구 완료! ✨", duration_ms=3500)
+                if caught_by_user:
+                    self.trigger_3d_action("Shy", emotion="shy")
+                    self.speech_bubble.show_message("앗 들켰다! 헤헤 장난이었어요~ 원래대로 찰칵 붙여둘게요! 🩹💖", duration_ms=3500)
+                else:
+                    self.trigger_3d_action("HappySpin", emotion="proud")
+                    self.speech_bubble.show_message("히히 실컷 구경했으니 다시 제자리에 쏙! 복구 완료! ✨", duration_ms=3500)
 
         self._state = PetState.IDLE
         self._schedule_next_decision(2200, 4200)
@@ -4666,10 +5653,9 @@ class DesktopPetWindow(QMainWindow):
         if self._roam_waypoints:
             wx0, wy0 = self._roam_waypoints[0]
             idx0, idy0 = wx0 - self._pos_x, wy0 - self._pos_y
-            if math.hypot(idx0, idy0) > 2.0:
-                iyaw = math.atan2(idx0, idy0 * 0.82 if abs(idx0) > 6.0 else idy0)
-                self._current_stage_yaw = iyaw
-                self._send_locomotion_batch(iyaw, idx0, idy0, 1 if idx0 >= 0 else -1, force=True, snap=True)
+            base_speed = self._run_speed if mode == "run" else self._walk_speed
+            scale_mult = max(0.72, min(1.22, 0.64 + self._scale_factor * 0.65))
+            self._prime_locomotion_launch(idx0, idy0, base_speed * scale_mult)
         self.trigger_3d_action("Run" if mode == "run" else "Walk")
 
     def _finish_omnidirectional_roam(self) -> None:
@@ -4741,10 +5727,8 @@ class DesktopPetWindow(QMainWindow):
         self._evasion_target_y = max(min_y, min(max_y, self._pos_y + (dy / dist) * escape_dist))
         edx0 = self._evasion_target_x - self._pos_x
         edy0 = self._evasion_target_y - self._pos_y
-        if math.hypot(edx0, edy0) > 2.0:
-            iyaw = math.atan2(edx0, edy0 * 0.82 if abs(edx0) > 6.0 else edy0)
-            self._current_stage_yaw = iyaw
-            self._send_locomotion_batch(iyaw, edx0, edy0, 1 if edx0 >= 0 else -1, force=True, snap=True)
+        scale_mult = max(0.55, min(1.22, 0.50 + self._scale_factor * 0.72))
+        self._prime_locomotion_launch(edx0, edy0, (self._run_speed * 1.12) * scale_mult)
 
         self.trigger_3d_action("Run", emotion="excited")
         taunt = custom_taunt or (
@@ -4834,11 +5818,21 @@ class DesktopPetWindow(QMainWindow):
         shape_kr = {"heart": "하트 💖", "star": "별 🌟", "fireworks": "불꽃 축제 🎆"}.get(self._doodle_shape, self._doodle_shape)
         self.speech_bubble.show_message(f"바탕화면에 화려한 마법 [{shape_kr}] 펼치는 중... 🎆✨", duration_ms=2800)
 
-    def start_superman_fly(self, duration: Optional[float] = None, manual: bool = True) -> None:
+    def start_cursor_steal_prank(self, duration: Optional[float] = None, manual: bool = True) -> None:
+        """Dedicated mischievous cursor-stealing flight: swoops directly to QCursor.pos(), grabs it,
+        and physically carries the Windows cursor along with the pet's hands across the desktop."""
+        self.start_superman_fly(duration=duration or random.uniform(7.5, 11.5), manual=manual, force_steal_cursor=True)
+
+    def start_superman_fly(
+        self,
+        duration: Optional[float] = None,
+        manual: bool = True,
+        force_steal_cursor: bool = False,
+    ) -> None:
         """
         2. Superhero Flight:
            Extended duration randomized between 8.0 and 25.0 seconds with multi-wave swoops across desktop.
-           When mode == 1 (mouse stealer), physically carries the real OS mouse cursor along with the pet's hands!
+           When mode == 1 (mouse stealer), first swoops to QCursor.pos() and physically carries the OS cursor!
         """
         if self._is_dragging or self._left_pressed or self._is_blocked_by_arena_or_hidden():
             return
@@ -4856,12 +5850,20 @@ class DesktopPetWindow(QMainWindow):
         self._superman_floor_y = floor_y
         self._superman_start_x = self._pos_x
         self._superman_start_y = self._pos_y
-        self._superman_duration = duration if duration is not None else random.uniform(8.0, 25.0)
+        self._superman_duration = duration if duration is not None else random.uniform(8.0, 20.0)
         self._superman_start_time = time.perf_counter()
         self._superman_progress = 0.0
         self._superman_waves = max(2, int(self._superman_duration / 3.8))
-        self._superman_mode = random.choices([1, 0, 2], weights=[45, 30, 25], k=1)[0]
+        if force_steal_cursor:
+            self._superman_mode = 1
+        elif manual:
+            self._superman_mode = random.choices([1, 0, 2], weights=[75, 15, 10], k=1)[0]
+        else:
+            self._superman_mode = random.choices([1, 0, 2], weights=[65, 20, 15], k=1)[0]
         self._superman_cursor_released = False
+        self._cursor_grabbed = False
+        self._cursor_escape_ticks = 0
+        self._last_enforced_cursor_pos = None
         self._stolen_cursor_pos = QCursor.pos()
         self._state = PetState.SUPERMAN_FLY
 
@@ -4874,7 +5876,7 @@ class DesktopPetWindow(QMainWindow):
             f"window.setSupermanFlyState(true, 0, {self._superman_mode});"
         )
         if self._superman_mode == 1:
-            self.speech_bubble.show_message("쓩~! 🚀 실제 마우스 커서 낚아채서 성층권으로 들고 도망간다~!! (마우스를 크게 흔들면 놓아줘요!) 🖱️💨", duration_ms=3400)
+            self.speech_bubble.show_message("쓩~! 🚀 마우스 커서 낚아채러 간다~! (크게 흔들면 놓아줄게!) 🖱️💨", duration_ms=3400)
         elif self._superman_mode == 2:
             self.speech_bubble.show_message("쓩~! 🚀 중요 서류 파일 들고 초고속 비행 출발~!! 📁💨", duration_ms=3200)
         else:
@@ -4908,10 +5910,8 @@ class DesktopPetWindow(QMainWindow):
         self._cairn_phase = "go_mine"
         self._state = PetState.CAIRN_WORK
         mdx, mdy = self._cairn_mine_pos[0] - self._pos_x, self._cairn_mine_pos[1] - self._pos_y
-        if math.hypot(mdx, mdy) > 2.0:
-            iyaw = math.atan2(mdx, mdy * 0.82 if abs(mdx) > 6.0 else mdy)
-            self._current_stage_yaw = iyaw
-            self._send_locomotion_batch(iyaw, mdx, mdy, 1 if mdx >= 0 else -1, force=True, snap=True)
+        scale_mult = max(0.72, min(1.22, 0.64 + self._scale_factor * 0.65))
+        self._prime_locomotion_launch(mdx, mdy, (self._run_speed * 0.98) * scale_mult)
         self.trigger_3d_action("Run", emotion="excited")
         self.speech_bubble.show_message(
             f"⛏️ 돌탑 {self._cairn_stone_index}/{self._cairn_target_stones}번째 돌 캐러 출동~! 🪨",
@@ -4921,7 +5921,7 @@ class DesktopPetWindow(QMainWindow):
 
     def _on_roam_tick(self) -> None:
         now = time.perf_counter()
-        dt = min(0.05, now - self._last_tick_time)
+        dt = min(0.032, max(0.004, now - self._last_tick_time))
         self._last_tick_time = now
 
         if not self.isVisible():
@@ -5049,7 +6049,7 @@ class DesktopPetWindow(QMainWindow):
                 prev_x, prev_y = self._pos_x, self._pos_y
                 desired_vx = (dx / dist) * step_speed
                 desired_vy = (dy / dist) * step_speed
-                blend = 1.0 - math.exp(-11.0 * dt)
+                blend = 1.0 - math.exp(-12.0 * dt)
                 self._vel_x += (desired_vx - self._vel_x) * blend
                 self._vel_y += (desired_vy - self._vel_y) * blend
                 self._pos_x += self._vel_x * dt
@@ -5086,7 +6086,7 @@ class DesktopPetWindow(QMainWindow):
                     prev_x, prev_y = self._pos_x, self._pos_y
                     desired_vx = (dx / dist) * step_speed
                     desired_vy = (dy / dist) * step_speed
-                    blend = 1.0 - math.exp(-11.0 * dt)
+                    blend = 1.0 - math.exp(-12.0 * dt)
                     self._vel_x += (desired_vx - self._vel_x) * blend
                     self._vel_y += (desired_vy - self._vel_y) * blend
                     self._pos_x += self._vel_x * dt
@@ -5107,10 +6107,7 @@ class DesktopPetWindow(QMainWindow):
                     self._cairn_phase = "carry_to_cairn"
                     if self._cairn_drop_pos:
                         cdx, cdy = self._cairn_drop_pos[0] - self._pos_x, self._cairn_drop_pos[1] - self._pos_y
-                        if math.hypot(cdx, cdy) > 2.0:
-                            iyaw = math.atan2(cdx, cdy * 0.82 if abs(cdx) > 6.0 else cdy)
-                            self._current_stage_yaw = iyaw
-                            self._send_locomotion_batch(iyaw, cdx, cdy, 1 if cdx >= 0 else -1, force=True, snap=True)
+                        self._prime_locomotion_launch(cdx, cdy, step_speed)
                     self.trigger_3d_action("Run", emotion="happy")
                     self.speech_bubble.show_message("🪨 돌 획득! 오른쪽 아래 돌탑으로 운반 중~! 🐾", duration_ms=2600)
                 return
@@ -5149,7 +6146,7 @@ class DesktopPetWindow(QMainWindow):
                     prev_x, prev_y = self._pos_x, self._pos_y
                     desired_vx = (dx / dist) * step_speed
                     desired_vy = (dy / dist) * step_speed
-                    blend = 1.0 - math.exp(-11.0 * dt)
+                    blend = 1.0 - math.exp(-12.0 * dt)
                     self._vel_x += (desired_vx - self._vel_x) * blend
                     self._vel_y += (desired_vy - self._vel_y) * blend
                     self._pos_x += self._vel_x * dt
@@ -5158,7 +6155,28 @@ class DesktopPetWindow(QMainWindow):
                     self._sync_movement_facing(prev_x, prev_y, dt, dx, dy)
                 return
 
-        # 2. Omnidirectional 2D Desktop RPG Roam (Walk / Run across full desktop)
+        # 2. Omnidirectional 2D Desktop RPG Roam + Dropped Desktop Snack Chase
+        if self._state in {PetState.WALK, PetState.RUN} and self._snack_chase_target is not None:
+            tx, ty = self._snack_chase_target
+            dx = tx - self._pos_x
+            dy = ty - self._pos_y
+            dist = math.hypot(dx, dy)
+            step_speed = (self._run_speed * 1.15) * max(0.72, min(1.22, 0.64 + self._scale_factor * 0.65))
+            if dist <= max(36.0, step_speed * dt) or (now - self._snack_chase_start) >= 4.0:
+                self._pos_x, self._pos_y = tx, ty
+                self._update_window_pos()
+                self._eat_dropped_snack_now()
+            else:
+                prev_x, prev_y = self._pos_x, self._pos_y
+                blend = 1.0 - math.exp(-12.0 * dt)
+                self._vel_x += ((dx / dist) * step_speed - self._vel_x) * blend
+                self._vel_y += ((dy / dist) * step_speed - self._vel_y) * blend
+                self._pos_x += self._vel_x * dt
+                self._pos_y += self._vel_y * dt
+                self._update_window_pos()
+                self._sync_movement_facing(prev_x, prev_y, dt, dx, dy)
+            return
+
         if self._state in {PetState.WALK, PetState.RUN} and (self._roam_manual or not self.chat_bar.isVisible()):
             if self._roam_duration > 0 and (now - self._roam_start_time >= self._roam_duration):
                 self._finish_omnidirectional_roam()
@@ -5176,8 +6194,9 @@ class DesktopPetWindow(QMainWindow):
             dy = target_y - self._pos_y
             dist = math.hypot(dx, dy)
 
-            # Advance smoothly before colliding with exact waypoint (no position snap or velocity slash!)
-            if dist <= 24.0:
+            # Lookahead corner blending when more waypoints follow (smooth arcs with zero abrupt velocity snap)
+            advance_r = 38.0 if len(self._roam_waypoints) > 1 else 22.0
+            if dist <= advance_r:
                 self._roam_waypoints.pop(0)
                 if not self._roam_waypoints:
                     if self._roam_duration > 0 and (now - self._roam_start_time >= self._roam_duration):
@@ -5194,14 +6213,29 @@ class DesktopPetWindow(QMainWindow):
             speed = base_speed * scale_mult
 
             if dist > 1e-3:
-                desired_vx = (dx / dist) * speed
-                desired_vy = (dy / dist) * speed
+                dir_x = dx / dist
+                dir_y = dy / dist
+                if len(self._roam_waypoints) > 1 and dist < 90.0:
+                    nx_wp, ny_wp = self._roam_waypoints[1]
+                    dx2 = nx_wp - self._pos_x
+                    dy2 = ny_wp - self._pos_y
+                    dist2 = math.hypot(dx2, dy2)
+                    if dist2 > 1e-3:
+                        turn_w = max(0.0, min(0.65, (90.0 - dist) / 90.0 * 0.65))
+                        steer_x = dir_x * (1.0 - turn_w) + (dx2 / dist2) * turn_w
+                        steer_y = dir_y * (1.0 - turn_w) + (dy2 / dist2) * turn_w
+                        steer_mag = math.hypot(steer_x, steer_y)
+                        if steer_mag > 1e-3:
+                            dir_x = steer_x / steer_mag
+                            dir_y = steer_y / steer_mag
+                desired_vx = dir_x * speed
+                desired_vy = dir_y * speed
             else:
                 desired_vx = 0.0
                 desired_vy = 0.0
 
             prev_x, prev_y = self._pos_x, self._pos_y
-            blend = 1.0 - math.exp(-11.0 * dt)
+            blend = 1.0 - math.exp(-12.0 * dt)
             self._vel_x += (desired_vx - self._vel_x) * blend
             self._vel_y += (desired_vy - self._vel_y) * blend
             avail = self._current_available_geometry()
@@ -5438,17 +6472,62 @@ class DesktopPetWindow(QMainWindow):
                     self._finish_hide_and_seek(caught=on_pet_cursor and not timed_out)
             return
 
-        # 5. Screen Content Heist 2.0 (Running in 2D with Stolen Content Card directly on hands)
+        # 5. Screen Content & Desktop Folder Heist 2.0 (Running in 2D with Stolen Piece or Real Folder on hands)
         if self._state == PetState.WINDOW_HEIST:
-            if hasattr(self, "stolen_piece_widget") and self.stolen_piece_widget.isVisible():
+            is_folder_heist = (getattr(self, "_heist_kind", "screen") == "folder")
+            if is_folder_heist and self._heist_phase == "run_to_folder" and self._heist_target_pos is not None:
+                ftx, fty = self._heist_target_pos
+                fdx, fdy = ftx - self._pos_x, fty - self._pos_y
+                fdist = math.hypot(fdx, fdy)
+                step_spd = (self._run_speed * 1.05) * max(0.72, min(1.22, 0.64 + self._scale_factor * 0.65))
+                if fdist <= max(42.0, step_spd * dt) or (now - self._heist_start_time) >= 3.2:
+                    self._heist_phase = "flee_with_folder"
+                    if hasattr(self, "carried_folder_widget"):
+                        self.carried_folder_widget.set_folder(self._heist_folder_label)
+                        self._reposition_carried_folder_widget()
+                        self.carried_folder_widget.show()
+                        self.carried_folder_widget.raise_()
+                    self.speech_bubble.show_message(
+                        f"잡았다~! [{self._heist_folder_label}] 내가 들고 도망간다!! 📁💨 클릭해봐!",
+                        duration_ms=3400,
+                    )
+                else:
+                    prev_x, prev_y = self._pos_x, self._pos_y
+                    blend = 1.0 - math.exp(-12.0 * dt)
+                    self._vel_x += ((fdx / fdist) * step_spd - self._vel_x) * blend
+                    self._vel_y += ((fdy / fdist) * step_spd - self._vel_y) * blend
+                    self._pos_x += self._vel_x * dt
+                    self._pos_y += self._vel_y * dt
+                    self._update_window_pos()
+                    self._sync_movement_facing(prev_x, prev_y, dt, fdx, fdy)
+                return
+
+            if is_folder_heist and hasattr(self, "carried_folder_widget") and self.carried_folder_widget.isVisible():
+                self._reposition_carried_folder_widget()
+            elif hasattr(self, "stolen_piece_widget") and self.stolen_piece_widget.isVisible():
                 self._reposition_stolen_piece_widget()
 
-            # Proximity catch check (< 75px)
+            # Proximity catch check (< 72px)
             cursor = QCursor.pos()
             pet_c = self.frameGeometry().center()
-            if (cursor - pet_c).manhattanLength() < 75:
+            dist_cursor = (cursor - pet_c).manhattanLength()
+            if dist_cursor < 72:
                 self.restore_screen_heist(caught_by_user=True)
                 return
+
+            if is_folder_heist and dist_cursor < 210:
+                avail = self._current_available_geometry()
+                min_x = float(avail.left() + 16)
+                max_x = float(max(avail.left() + 26, avail.right() - self.WINDOW_W - 16))
+                min_y = float(avail.top() + 20)
+                max_y = float(self._taskbar_floor_y(avail))
+                esc_dx = float(pet_c.x() - cursor.x())
+                esc_dy = float(pet_c.y() - cursor.y())
+                esc_d = max(1.0, math.hypot(esc_dx, esc_dy))
+                self._heist_waypoints = [(
+                    max(min_x, min(max_x, self._pos_x + (esc_dx / esc_d) * 260.0)),
+                    max(min_y, min(max_y, self._pos_y + (esc_dy / esc_d) * 180.0)),
+                )] + self._heist_waypoints[1:]
 
             if not self._heist_waypoints:
                 self._heist_waypoints = self._generate_2d_desktop_waypoints(random.randint(3, 5))
@@ -5457,7 +6536,8 @@ class DesktopPetWindow(QMainWindow):
             dx = target_x - self._pos_x
             dy = target_y - self._pos_y
             dist = math.hypot(dx, dy)
-            if dist <= 24.0:
+            advance_r = 38.0 if len(self._heist_waypoints) > 1 else 24.0
+            if dist <= advance_r:
                 self._heist_waypoints.pop(0)
                 if not self._heist_waypoints:
                     self._heist_waypoints = self._generate_2d_desktop_waypoints(random.randint(3, 5))
@@ -5472,7 +6552,7 @@ class DesktopPetWindow(QMainWindow):
                 prev_x, prev_y = self._pos_x, self._pos_y
                 desired_vx = (dx / dist) * step_speed
                 desired_vy = (dy / dist) * step_speed
-                blend = 1.0 - math.exp(-11.0 * dt)
+                blend = 1.0 - math.exp(-12.0 * dt)
                 self._vel_x += (desired_vx - self._vel_x) * blend
                 self._vel_y += (desired_vy - self._vel_y) * blend
                 avail = self._current_available_geometry()
@@ -5528,20 +6608,41 @@ class DesktopPetWindow(QMainWindow):
             cruise_end_x = min_x + (max_x - min_x) * end_osc
             cruise_end_y = mid_y + math.sin(math.pi * self._superman_waves * 2.0) * amp_y
 
-            # Phase 1: C0-Continuous Takeoff (0.00 <= p < 0.12)
-            if p < 0.12:
-                u = p / 0.12
-                s = u * u * (3.0 - 2.0 * u)
-                self._pos_x = self._superman_start_x + (cruise_start_x - self._superman_start_x) * s
-                self._pos_y = (
-                    self._superman_start_y
-                    + (cruise_start_y - self._superman_start_y) * s
-                    - math.sin(u * math.pi) * 65.0
-                )
+            hand_anchor = getattr(self, "_live_hand_anchor", None)
+            if hand_anchor is not None:
+                hx, hy = hand_anchor
+            else:
+                hx = self.WINDOW_W // 2
+                hy = int(469.1 - 140.0 * max(0.10, self._scale_factor))
 
-            # Phase 2: Multi-wave Swoop Cruise (0.12 <= p < 0.88)
+            # Phase 1: Swoop directly to live mouse cursor when stealing mouse (mode == 1) before carrying it!
+            if p < 0.16:
+                u = p / 0.16
+                s = u * u * (3.0 - 2.0 * u)
+                if self._superman_mode == 1 and not self._cursor_grabbed:
+                    live_cur = QCursor.pos()
+                    grab_target_x = max(float(avail.left() + 8), min(float(avail.right() - self.WINDOW_W - 8), float(live_cur.x() - hx)))
+                    grab_target_y = max(float(avail.top() + 8), min(floor_y, float(live_cur.y() - hy)))
+                    self._pos_x = self._superman_start_x + (grab_target_x - self._superman_start_x) * s
+                    self._pos_y = self._superman_start_y + (grab_target_y - self._superman_start_y) * s
+                    if u >= 0.85 or math.hypot(self._pos_x - grab_target_x, self._pos_y - grab_target_y) < 38.0:
+                        self._cursor_grabbed = True
+                        self._last_enforced_cursor_pos = live_cur
+                        self._stolen_cursor_pos = live_cur
+                        self.speech_bubble.show_message("잡았다!! 내 손에 꽉 쥐고 하늘로 날아간다~! 🖱️🚀", duration_ms=2600)
+                else:
+                    self._pos_x = self._superman_start_x + (cruise_start_x - self._superman_start_x) * s
+                    self._pos_y = (
+                        self._superman_start_y
+                        + (cruise_start_y - self._superman_start_y) * s
+                        - math.sin(u * math.pi) * 65.0
+                    )
+            # Phase 2: Multi-wave Swoop Cruise (0.16 <= p < 0.88)
             elif p < 0.88:
-                cruise_p = (p - 0.12) / 0.76
+                if self._superman_mode == 1 and not self._cursor_grabbed:
+                    self._cursor_grabbed = True
+                    self._last_enforced_cursor_pos = QCursor.pos()
+                cruise_p = (p - 0.16) / 0.72
                 x_osc = (math.sin(cruise_p * math.pi * self._superman_waves - math.pi / 2.0) + 1.0) / 2.0
                 self._pos_x = min_x + (max_x - min_x) * x_osc
                 self._pos_y = mid_y + math.sin(cruise_p * math.pi * self._superman_waves * 2.0) * amp_y
@@ -5555,22 +6656,31 @@ class DesktopPetWindow(QMainWindow):
 
             self._update_window_pos()
 
-            # Mode 1: Actually carry the real Windows mouse cursor along with the character's hands!
-            if self._superman_mode == 1 and not getattr(self, "_superman_cursor_released", False):
+            # Mode 1: Physically carry the Windows OS cursor along with the character's hands once grabbed!
+            if self._superman_mode == 1 and self._cursor_grabbed and not getattr(self, "_superman_cursor_released", False):
                 cur_mouse = QCursor.pos()
-                if (cur_mouse - self._stolen_cursor_pos).manhattanLength() > 165:
-                    # User intentionally jerked the physical mouse to reclaim control
-                    self._superman_cursor_released = True
+                last_enf = self._last_enforced_cursor_pos
+                if last_enf is not None and (cur_mouse - last_enf).manhattanLength() > 240:
+                    self._cursor_escape_ticks += 1
+                    if self._cursor_escape_ticks >= 3:
+                        # User intentionally shook mouse sharply to reclaim control
+                        self._superman_cursor_released = True
+                        self.speech_bubble.show_message("앗 놓쳤다! 힘 세시네요~ 🖱️💦", duration_ms=2200)
                 else:
-                    hand_anchor = getattr(self, "_live_hand_anchor", None)
-                    if hand_anchor is not None:
-                        hx, hy = hand_anchor
-                    else:
-                        hx = self.WINDOW_W // 2
-                        hy = int(469.1 - 140.0 * max(0.10, self._scale_factor))
-                    target_cursor = QPoint(int(round(self._pos_x + hx)), int(round(self._pos_y + hy)))
+                    self._cursor_escape_ticks = 0
+                if not self._superman_cursor_released:
+                    tx = int(round(self._pos_x + hx))
+                    ty = int(round(self._pos_y + hy))
+                    target_cursor = QPoint(tx, ty)
+                    try:
+                        ctypes.windll.user32.SetCursorPos(tx, ty)
+                    except Exception:
+                        pass
                     QCursor.setPos(target_cursor)
-                    self._stolen_cursor_pos = target_cursor
+                    actual_pos = QCursor.pos()
+                    self._last_enforced_cursor_pos = actual_pos
+                    self._stolen_cursor_pos = actual_pos
+                    self._last_cursor_global = actual_pos
 
             # Dynamic velocity, banking and batched yaw facing
             vx = self._pos_x - prev_x
@@ -5696,12 +6806,62 @@ class DesktopPetWindow(QMainWindow):
         self._schedule_next_decision(2200, 3800)
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
-        if isinstance(watched, QWidget) and (
-            watched is self.web_view or self.web_view.isAncestorOf(watched)
-        ):
-            etype = event.type()
+        etype = event.type()
+        if etype not in _HANDLED_EVENT_TYPES:
+            return False
 
+        # Application-wide ShortcutOverride & KeyPress interception (handled by primary controller to prevent Chromium Ctrl+R reload!)
+        if self.char_id == "ppong" and etype in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress):
+            try:
+                mods = event.modifiers()
+                ctrl = bool(mods & Qt.KeyboardModifier.ControlModifier)
+                shift = bool(mods & Qt.KeyboardModifier.ShiftModifier)
+                alt = bool(mods & Qt.KeyboardModifier.AltModifier)
+                if not alt:
+                    focus_w = QApplication.focusWidget()
+                    is_text = isinstance(focus_w, QLineEdit) or (
+                        isinstance(watched, QWidget)
+                        and hasattr(self, "chat_window")
+                        and self.chat_window.isVisible()
+                        and self.chat_window.isAncestorOf(watched)
+                        and not ctrl
+                    )
+                    key_int = int(event.key())
+                    target_pet = self._resolve_shortcut_pet()
+                    if etype == QEvent.Type.ShortcutOverride:
+                        in_arena = bool(target_pet._in_battle_arena or target_pet._state in {PetState.SKIRMISH, PetState.WAVE_DEFENSE})
+                        if ctrl or (in_arena and not is_text and key_int in (
+                            int(Qt.Key.Key_Q), int(Qt.Key.Key_W), int(Qt.Key.Key_E),
+                            int(Qt.Key.Key_1), int(Qt.Key.Key_2), int(Qt.Key.Key_3),
+                            int(Qt.Key.Key_4), int(Qt.Key.Key_5), int(Qt.Key.Key_6),
+                            int(Qt.Key.Key_Escape),
+                        )) or (not in_arena and not is_text and key_int == int(Qt.Key.Key_F)):
+                            event.accept()
+                            return True
+                    elif etype == QEvent.Type.KeyPress and not event.isAutoRepeat():
+                        if target_pet.dispatch_pet_hotkey(key_int, ctrl=ctrl, shift=shift, is_text_input=is_text):
+                            event.accept()
+                            return True
+            except Exception:
+                pass
+
+        if isinstance(watched, QWidget) and (
+            watched is self or watched is self.web_view or self.web_view.isAncestorOf(watched)
+        ):
             if etype == QEvent.Type.ContextMenu:
+                if not self._in_battle_arena:
+                    now_r = time.perf_counter()
+                    if now_r >= getattr(self, "_ignore_right_release_until", 0.0):
+                        vp_pt = self.web_view.mapFromGlobal(QCursor.pos())
+                        if self._is_point_on_character(vp_pt.x(), vp_pt.y(), pad=28):
+                            if (now_r - getattr(self, "_last_right_toggle_ts", 0.0)) >= 0.45:
+                                self._last_right_toggle_ts = now_r
+                                self._ignore_right_release_until = now_r + 0.90
+                                self._activate_and_focus_pet()
+                                self.toggle_radial_menu()
+                                if hasattr(self, "radial_menu") and self.radial_menu.isVisible():
+                                    self.radial_menu.raise_()
+                                    self.radial_menu.activateWindow()
                 return True  # Suppress Chromium default context menu
 
             if etype == QEvent.Type.Wheel:
@@ -5729,23 +6889,28 @@ class DesktopPetWindow(QMainWindow):
                 if btn == Qt.MouseButton.LeftButton:
                     # During 360-degree Desktop Defense/Skirmish, pass left-clicks directly to WebGL for Cursor Smite!
                     if self._in_battle_arena or self._defense_overlay_active or self._state in {PetState.SKIRMISH, PetState.WAVE_DEFENSE}:
+                        self._activate_and_focus_pet()
                         return False
 
                     # Immediate catch during Hide-and-Seek, Screen Content Heist or Mouse Evasion
                     if self._state == PetState.HIDE_AND_SEEK:
+                        self._activate_and_focus_pet()
                         self._finish_hide_and_seek(caught=True)
                         return True
                     if self._state == PetState.WINDOW_HEIST:
+                        self._activate_and_focus_pet()
                         self.restore_screen_heist(caught_by_user=True)
                         return True
                     if self._state == PetState.EVADING:
+                        self._activate_and_focus_pet()
                         self._finish_mouse_evasion(caught=True)
                         return True
 
                     vp_pt = self.web_view.mapFromGlobal(event.globalPosition().toPoint())
-                    if not self._is_point_on_character(vp_pt.x(), vp_pt.y(), pad=12):
+                    if not self._is_point_on_character(vp_pt.x(), vp_pt.y(), pad=16):
                         return True
 
+                    self._activate_and_focus_pet()
                     self._left_pressed = True
                     self._is_dragging = False
                     self._drag_vel_px = (0.0, 0.0)
@@ -5760,12 +6925,21 @@ class DesktopPetWindow(QMainWindow):
                     return False
                 if btn == Qt.MouseButton.RightButton:
                     vp_pt = self.web_view.mapFromGlobal(event.globalPosition().toPoint())
-                    if not self._is_point_on_character(vp_pt.x(), vp_pt.y(), pad=12):
+                    if not self._is_point_on_character(vp_pt.x(), vp_pt.y(), pad=28):
                         self._right_press_on_char = False
                         return True
-                    # Immediately halt movement on right-button press so the character never slips away before release!
+                    # Immediately freeze movement, focus character, and toggle radial popup menu on right-button press!
                     self._right_press_on_char = True
-                    self._freeze_for_popup_menu()
+                    self._single_click_timer.stop()
+                    self._activate_and_focus_pet()
+                    now_r = time.perf_counter()
+                    self._ignore_right_release_until = now_r + 0.90
+                    if (now_r - getattr(self, "_last_right_toggle_ts", 0.0)) >= 0.25:
+                        self._last_right_toggle_ts = now_r
+                        self.toggle_radial_menu()
+                        if hasattr(self, "radial_menu") and self.radial_menu.isVisible():
+                            self.radial_menu.raise_()
+                            self.radial_menu.activateWindow()
                     return True
 
             elif etype == QEvent.Type.MouseMove:
@@ -5849,7 +7023,7 @@ class DesktopPetWindow(QMainWindow):
                         return True
                     else:
                         vp_pt = self.web_view.mapFromGlobal(event.globalPosition().toPoint())
-                        if not self._is_point_on_character(vp_pt.x(), vp_pt.y(), pad=12):
+                        if not self._is_point_on_character(vp_pt.x(), vp_pt.y(), pad=16):
                             return True
                         # Candidate single-click tactile poke (waits 190ms in case of double-click)
                         self._single_click_timer.start()
@@ -5858,10 +7032,19 @@ class DesktopPetWindow(QMainWindow):
                     self._single_click_timer.stop()
                     was_right_on_char = getattr(self, "_right_press_on_char", False)
                     self._right_press_on_char = False
-                    vp_pt = self.web_view.mapFromGlobal(event.globalPosition().toPoint())
-                    if not was_right_on_char and not self._is_point_on_character(vp_pt.x(), vp_pt.y(), pad=12):
+                    now_r = time.perf_counter()
+                    if now_r < getattr(self, "_ignore_right_release_until", 0.0) or (now_r - getattr(self, "_last_right_toggle_ts", 0.0)) < 0.65:
                         return True
+                    vp_pt = self.web_view.mapFromGlobal(event.globalPosition().toPoint())
+                    if not was_right_on_char and not self._is_point_on_character(vp_pt.x(), vp_pt.y(), pad=28):
+                        return True
+                    self._last_right_toggle_ts = now_r
+                    self._ignore_right_release_until = now_r + 0.90
+                    self._activate_and_focus_pet()
                     self.toggle_radial_menu()
+                    if hasattr(self, "radial_menu") and self.radial_menu.isVisible():
+                        self.radial_menu.raise_()
+                        self.radial_menu.activateWindow()
                     return True
 
             elif etype == QEvent.Type.MouseButtonDblClick:
@@ -5907,6 +7090,12 @@ class DesktopPetWindow(QMainWindow):
     def _show_chat_bar(self) -> None:
         self.chat_window.show_beside_pet(self.frameGeometry(), owner_pet=self)
 
+    def toggle_ai_chat(self) -> None:
+        if self.chat_window.isVisible() and getattr(self.chat_window, "owner_pet", None) is self:
+            self._hide_chat_bar()
+        else:
+            self._show_chat_bar()
+
     def toggle_gemini_chat(self) -> None:
         if self.chat_window.isVisible() and getattr(self.chat_window, "owner_pet", None) is self:
             self._hide_chat_bar()
@@ -5918,7 +7107,7 @@ class DesktopPetWindow(QMainWindow):
         self._schedule_next_decision(2000, 3600)
 
     # -------------------------------------------------------------------------
-    # Local LLM Conversation Flow & Decoupled Lip-Sync / Emotion-Motion Sync
+    # LLM Conversation Flow & Decoupled Lip-Sync / Emotion-Motion Sync
     # -------------------------------------------------------------------------
     def _open_llm_settings(self) -> None:
         dlg = LLMSettingsDialog(self._llm_config, self)
@@ -5927,6 +7116,17 @@ class DesktopPetWindow(QMainWindow):
             self._prefs.llm_model = self._llm_config.model
             self._prefs.llm_api_key = self._llm_config.api_key
             self._prefs.save(self.char_id)
+            coord = getattr(self, "coordinator", None)
+            if coord is not None:
+                partner = coord.get_partner(self)
+                if partner is not None:
+                    partner._llm_config.api_url = self._llm_config.api_url
+                    partner._llm_config.model = self._llm_config.model
+                    partner._llm_config.api_key = self._llm_config.api_key
+                    partner._prefs.llm_url = self._llm_config.api_url
+                    partner._prefs.llm_model = self._llm_config.model
+                    partner._prefs.llm_api_key = self._llm_config.api_key
+                    partner._prefs.save(partner.char_id)
 
     def _on_user_chat_submitted(self, user_text: str) -> None:
         if getattr(self.chat_window, "owner_pet", None) not in (None, self):
@@ -5982,6 +7182,60 @@ class DesktopPetWindow(QMainWindow):
                 self.chat_bar.set_busy(False)
                 coord.roam_together()
                 self.chat_window.add_message("pet", "뽕뽕이와 트리가 나란히 바탕화면 동반 산책을 떠납니다! 🗺️🌈🎄", "partner_roam")
+                return
+            if any(w in text_clean for w in ["까꿍 놀이", "둘이 까꿍", "놀래켜", "서로 숨바꼭질"]):
+                self.chat_bar.set_busy(False)
+                coord.start_peekaboo_prank()
+                self.chat_window.add_message("pet", "뽕뽕이와 트리의 깜짝 까꿍 놀래키기 장난 시작! 👻✨", "partner_peekaboo")
+                return
+            if any(w in text_clean for w in ["폴더 패스", "폴더 놀이", "둘이 패스", "주고받기"]):
+                self.chat_bar.set_busy(False)
+                coord.start_folder_pass_game()
+                self.chat_window.add_message("pet", "뽕뽕이와 트리가 바탕화면 폴더 패스 놀이를 시작했어요! 📁⚡", "partner_pass")
+                return
+            if any(w in text_clean for w in ["낮잠 깨", "깨우기", "자고 있", "콕콕"]):
+                self.chat_bar.set_busy(False)
+                coord.start_wake_up_poke()
+                self.chat_window.add_message("pet", "살금살금~ 친구 낮잠 콕콕 깨우기 장난을 시작해요! 👉💤", "partner_poke")
+                return
+            if any(w in text_clean for w in ["둘이 수다", "수다 떨", "꽁냥", "대화해"]):
+                self.chat_bar.set_busy(False)
+                coord.start_chatter_banter()
+                self.chat_window.add_message("pet", "뽕뽕이와 트리가 마주 보고 꽁냥꽁냥 수다 타임을 열었어요! 💬💕", "partner_chatter")
+                return
+            if any(w in text_clean for w in ["축구", "농구", "배드민턴", "배트민터", "테니스", "배구", "스포츠", "공놀이", "경기"]):
+                self.chat_bar.set_busy(False)
+                s_key = None
+                if "축구" in text_clean:
+                    s_key = "soccer"
+                elif "농구" in text_clean:
+                    s_key = "basketball"
+                elif "배드민턴" in text_clean or "배트민터" in text_clean:
+                    s_key = "badminton"
+                elif "테니스" in text_clean:
+                    s_key = "tennis"
+                elif "배구" in text_clean:
+                    s_key = "volleyball"
+                coord.start_sports_match(s_key)
+                self.chat_window.add_message("pet", "뽕뽕이와 트리의 신나는 바탕화면 스포츠 매치 시작! ⚽🏀🏸🎾", "partner_sports")
+                return
+            if any(w in text_clean for w in ["같이 캠핑", "둘이 캠핑", "함께 캠핑", "같이 집", "둘이 집", "함께 집", "같이 낚시", "둘이 낚시", "함께 낚시", "같이 요리", "같이 정원", "같이 기타", "협동 놀이"]):
+                self.chat_bar.set_busy(False)
+                h_key = None
+                if "캠핑" in text_clean:
+                    h_key = "camping"
+                elif "집" in text_clean:
+                    h_key = "build_house"
+                elif "낚시" in text_clean:
+                    h_key = "fishing"
+                elif "요리" in text_clean:
+                    h_key = "cooking"
+                elif "정원" in text_clean:
+                    h_key = "gardening"
+                elif "기타" in text_clean:
+                    h_key = "music_guitar"
+                coord.start_coop_hobby(h_key)
+                self.chat_window.add_message("pet", "뽕뽕이와 트리가 사이좋게 협동 취미 활동을 시작해요! 🏕️🏠🎣✨", "partner_coop")
                 return
             if any(w in text_clean for w in ["트리 불러", "트리 소환", "뽕뽕이 불러", "뽕뽕이 소환", "친구 불러"]):
                 self.chat_bar.set_busy(False)
@@ -6170,6 +7424,36 @@ class DesktopPetWindow(QMainWindow):
             self.chat_window.add_message("pet", "나 찾아봐라~ 3초 센다! 1, 2, 3... 쏙! 🙈", "hide")
             self.start_hide_and_seek()
             return
+        elif any(w in text_clean for w in ["폴더 훔쳐", "폴더 들고", "폴더 숨겨", "폴더 도망", "folder"]):
+            self.chat_bar.set_busy(False)
+            self.chat_window.add_message("pet", "헤헤! 바탕화면 폴더 하나 살짝 들고 도망간다~! 📁💨 잡아봐라!", "folder_heist")
+            self.start_folder_heist_prank(manual=True)
+            return
+        elif any(w in text_clean for w in ["마우스 훔쳐", "마우스 뺏어", "커서 훔쳐", "커서 뺏어", "마우스 가져가"]):
+            self.chat_bar.set_busy(False)
+            self.chat_window.add_message("pet", "쓩~! 🚀 마우스 커서 낚아채서 날아간다~!! 🖱️💨", "cursor_steal")
+            self.start_cursor_steal_prank(manual=True)
+            return
+        elif any(w in text_clean for w in ["솜사탕", "별쿠키", "쿠키", "케이크", "치킨", "피자", "버블티", "에스프레소", "먹이", "음식 줘", "간식 줘", "간식 먹"]):
+            self.chat_bar.set_busy(False)
+            picked_snack = None
+            if "솜사탕" in text_clean:
+                picked_snack = "cotton_candy"
+            elif "쿠키" in text_clean:
+                picked_snack = "star_cookie"
+            elif "케이크" in text_clean:
+                picked_snack = "strawberry_cake"
+            elif "치킨" in text_clean:
+                picked_snack = "chicken_bento"
+            elif "피자" in text_clean:
+                picked_snack = "cheese_pizza"
+            elif "버블티" in text_clean:
+                picked_snack = "bubble_tea"
+            elif "에스프레소" in text_clean or "아아" in text_clean:
+                picked_snack = "espresso"
+            self.feed_snack(picked_snack, drop_on_desktop=True)
+            self.chat_window.add_message("pet", "우와!! 맛있는 간식이다~! 달려가서 냠냠할게요! 🍓🍬", "snack")
+            return
         elif any(w in text_clean for w in ["창 훔쳐", "창 들고", "화면 훔쳐", "화면 조각", "heist"]):
             self.chat_bar.set_busy(False)
             self.chat_window.add_message("pet", "헤헤! 바탕화면 한 조각 접수 완료! 잡아봐라~!! 🪟💨", "heist")
@@ -6190,12 +7474,13 @@ class DesktopPetWindow(QMainWindow):
 
         self.trigger_3d_action("Curious")
 
+        self._last_smart_user_text = user_text
         self._conversation.append({"role": "user", "content": user_text})
         if len(self._conversation) > 13:
             self._conversation = [self._conversation[0]] + self._conversation[-12:]
 
         self.chat_bar.set_busy(True)
-        self.speech_bubble.show_message("Thinking... ✨", duration_ms=0)
+        self.speech_bubble.show_message("생각 반짝이는 중... ✨", duration_ms=0)
 
         worker = LLMWorker(self._conversation, self._llm_config, self)
         worker.response_ready.connect(self._on_llm_response)
@@ -6225,15 +7510,19 @@ class DesktopPetWindow(QMainWindow):
         if len(self._conversation) > 1 and self._conversation[-1]["role"] == "user":
             self._conversation.pop()
 
-        friendly_msg = (
-            "Hmm, I couldn't reach your Local LLM! Start llama-server on :8080 "
-            "or Ollama on :11434 (click ⚙ to change URL). 🦄"
-        )
         if sys.stderr is not None:
-            sys.stderr.write(f"[LLMWorker] Connection error: {err_detail}\n")
-        self.chat_window.add_message("pet", friendly_msg, "error")
-        disp_ms = self.speech_bubble.show_message(friendly_msg, duration_ms=7500)
-        self.trigger_3d_action("Wave", speech_ms=min(disp_ms, 4200))
+            sys.stderr.write(f"[LLMWorker] Fallback to smart local dialogue: {err_detail}\n")
+        pkg = self.dialogue_engine.generate_smart_chat_reply(self, getattr(self, "_last_smart_user_text", ""))
+        reply = str(pkg["text"])
+        action = str(pkg["action"])
+        emotion = str(pkg["emotion"])
+        replies = list(pkg["replies"])
+        self._conversation.append(
+            {"role": "assistant", "content": json.dumps({"reply": reply, "action": action, "emotion": emotion}, ensure_ascii=False)}
+        )
+        self.chat_window.add_message("pet", reply, action)
+        disp_ms = self.speech_bubble.show_message(reply, duration_ms=7500, replies=replies)
+        self.trigger_3d_action(action, emotion=emotion, speech_ms=min(disp_ms, 4200))
 
     def _on_worker_finished(self) -> None:
         self.chat_bar.set_busy(False)
@@ -6262,6 +7551,9 @@ class DesktopPetWindow(QMainWindow):
             self.radial_menu.close_all()
         if hasattr(self, "speech_bubble"):
             self.speech_bubble.close()
+        if hasattr(self, "desktop_snack_widget"):
+            self.desktop_snack_widget.hide_snack()
+            self.desktop_snack_widget.close()
         if hasattr(self, "_heist_restore_timer"):
             self._heist_restore_timer.stop()
         if hasattr(self, "_heist_max_timeout_timer"):
@@ -6294,6 +7586,57 @@ class DesktopPetWindow(QMainWindow):
             except Exception:
                 pass
         super().closeEvent(event)
+
+
+class DwmVSyncClock(QThread):
+    """Hardware DWM VSync frame clock via dwmapi.DwmFlush with QTimer fallback."""
+
+    vsync_tick = pyqtSignal()
+    fallback_needed = pyqtSignal()
+
+    def __init__(self, parent: Optional[QObject] = None) -> None:
+        super().__init__(parent)
+        self._stop_requested = False
+        self._tick_pending = False
+
+    def mark_tick_handled(self) -> None:
+        self._tick_pending = False
+
+    def stop_clock(self) -> None:
+        self._stop_requested = True
+        self.quit()
+        self.wait(1000)
+
+    def run(self) -> None:
+        try:
+            dwmflush = ctypes.windll.dwmapi.DwmFlush
+        except Exception:
+            self.fallback_needed.emit()
+            return
+
+        prev_t = time.perf_counter()
+        bad_streak = 0
+        while not self._stop_requested:
+            try:
+                hr = int(dwmflush())
+            except Exception:
+                hr = -1
+            if self._stop_requested:
+                break
+            now = time.perf_counter()
+            elapsed = now - prev_t
+            prev_t = now
+            if hr != 0 or elapsed < 0.003:
+                bad_streak += 1
+                if bad_streak >= 5:
+                    self.fallback_needed.emit()
+                    return
+                self.msleep(16)
+                continue
+            bad_streak = 0
+            if not self._tick_pending:
+                self._tick_pending = True
+                self.vsync_tick.emit()
 
 
 class MultiPetCoordinator(QObject):
@@ -6336,6 +7679,25 @@ class MultiPetCoordinator(QObject):
         self._duel_phase = 0
         self._duel_center_x = 500.0
         self._duel_center_y = 500.0
+        self._peek_hider: Optional[DesktopPetWindow] = None
+        self._peek_seeker: Optional[DesktopPetWindow] = None
+        self._peek_popped = False
+        self._pass_holder: Optional[DesktopPetWindow] = None
+        self._pass_count = 0
+        self._pass_label = "📁 공유 폴더"
+        self._wake_sleeper: Optional[DesktopPetWindow] = None
+        self._wake_poker: Optional[DesktopPetWindow] = None
+        self._wake_poked = False
+        self._sports_ball_widget = SportsBallOverlayWidget()
+        self._sport_key = "soccer"
+        self._sport_from_pet: Optional[DesktopPetWindow] = None
+        self._sport_to_pet: Optional[DesktopPetWindow] = None
+        self._sport_t = 0.0
+        self._sport_rally_count = 0
+        self._sport_target_rallies = 6
+        self._sport_spin = 0.0
+        self._coop_hobby_key = "camping"
+        self._coop_phase = 0
         self._recoil_vx_p = 0.0
         self._recoil_vy_p = 0.0
         self._recoil_vx_t = 0.0
@@ -6347,15 +7709,23 @@ class MultiPetCoordinator(QObject):
         self._social_timer.timeout.connect(self._on_social_tick)
         self._social_timer.start()
 
-        # Real-time refresh-matched physical collision & multi-pet minigame physics loop
+        # Real-time refresh-matched unified master frame loop (roaming + collision + multi-pet minigames)
+        if hasattr(self.ppong_win, "_roam_tick_timer"):
+            self.ppong_win._roam_tick_timer.stop()
+        if hasattr(self.tree_win, "_roam_tick_timer"):
+            self.tree_win._roam_tick_timer.stop()
         screen = QGuiApplication.primaryScreen()
         refresh_hz = float(screen.refreshRate() or 60.0) if screen else 60.0
-        col_tick_ms = max(8, min(16, int(math.floor(1000.0 / max(60.0, refresh_hz)))))
+        col_tick_ms = max(8, min(16, int(round(1000.0 / max(60.0, refresh_hz)))))
         self._collision_timer = QTimer(self)
         self._collision_timer.setTimerType(Qt.TimerType.PreciseTimer)
         self._collision_timer.setInterval(col_tick_ms)
-        self._collision_timer.timeout.connect(self._on_physics_and_game_tick)
-        self._collision_timer.start()
+        self._collision_timer.timeout.connect(self._on_master_frame_tick)
+
+        self._vsync_clock: Optional[DwmVSyncClock] = DwmVSyncClock(self)
+        self._vsync_clock.vsync_tick.connect(self._on_vsync_frame_tick, Qt.ConnectionType.QueuedConnection)
+        self._vsync_clock.fallback_needed.connect(self._on_vsync_fallback, Qt.ConnectionType.QueuedConnection)
+        self._vsync_clock.start()
 
         # Single cancellable social finish / yaw-reset timer
         self._social_finish_timer = QTimer(self)
@@ -6405,12 +7775,40 @@ class MultiPetCoordinator(QObject):
         self._game_mode = "none"
         self._recoil_timer = 0.0
         if was_active:
+            if hasattr(self, "_sports_ball_widget"):
+                self._sports_ball_widget.hide_ball()
             for w in (self.ppong_win, self.tree_win):
+                if hasattr(w, "carried_folder_widget"):
+                    w.carried_folder_widget.hide()
+                w._run_js(
+                    "typeof window.setPeekState === 'function' && window.setPeekState(false); "
+                    "typeof window.stopSoloAction === 'function' && window.stopSoloAction();"
+                )
                 if w._state == PetState.MINIGAME:
                     w._state = PetState.IDLE
                     w._send_locomotion_batch(None, 0.0, 0.0, 0, force=True)
                     w.trigger_3d_action("Idle")
                     w._schedule_next_decision()
+
+    def _on_vsync_frame_tick(self) -> None:
+        if self._vsync_clock is not None:
+            self._vsync_clock.mark_tick_handled()
+        self._on_master_frame_tick()
+
+    def _on_vsync_fallback(self) -> None:
+        if not self._collision_timer.isActive():
+            self._collision_timer.start()
+
+    def stop(self) -> None:
+        self._social_timer.stop()
+        self._collision_timer.stop()
+        if self._vsync_clock is not None:
+            self._vsync_clock.stop_clock()
+
+    def _on_master_frame_tick(self) -> None:
+        self.ppong_win._on_roam_tick()
+        self.tree_win._on_roam_tick()
+        self._on_physics_and_game_tick()
 
     def _on_physics_and_game_tick(self) -> None:
         now = time.perf_counter()
@@ -6703,6 +8101,229 @@ class MultiPetCoordinator(QObject):
                     t._schedule_next_decision()
             return
 
+        # 4.5 Peekaboo Surprise Prank Minigame (까꿍 놀래키기)
+        if self._game_mode == "peekaboo":
+            hider = self._peek_hider
+            seeker = self._peek_seeker
+            if hider is None or seeker is None or hider._is_dragging or seeker._is_dragging:
+                self._stop_minigame()
+                return
+            elapsed = now - self._game_start_time
+            dx = hider._pos_x - seeker._pos_x
+            dy = hider._pos_y - seeker._pos_y
+            dist = math.hypot(dx, dy)
+            if not self._peek_popped:
+                if dist > 155.0 and elapsed < 4.5:
+                    prev_sx, prev_sy = seeker._pos_x, seeker._pos_y
+                    spd = 135.0
+                    seeker._pos_x = max(min_x, min(max_x, seeker._pos_x + (dx / max(1.0, dist)) * spd * dt))
+                    seeker._pos_y = max(min_y, min(max_y, seeker._pos_y + (dy / max(1.0, dist)) * spd * dt))
+                    seeker._update_window_pos()
+                    seeker._sync_movement_facing(prev_sx, prev_sy, dt, dx, dy)
+                else:
+                    self._peek_popped = True
+                    self._game_start_time = now
+                    hider._run_js("typeof window.setPeekState === 'function' && window.setPeekState(false);")
+                    nx = -1.0 if dx >= 0 else 1.0
+                    seeker._phys_vx = nx * 280.0
+                    seeker.trigger_3d_action("Jump", duration_ms=1800, emotion="surprised")
+                    hider.trigger_3d_action("HappySpin", duration_ms=2200, emotion="excited")
+                    hider.speech_bubble.show_message("까꿍!! 👻✨ 깜짝 놀랐지?!", duration_ms=2600)
+                    seeker.speech_bubble.show_message("으아악 깜짝이야!! 😲💫 언제 거기 숨었어?! 😆", duration_ms=2600)
+            elif elapsed >= 2.2:
+                self._stop_minigame()
+                self._last_social_time = now
+                self._social_cooldown_sec = self._roll_social_cooldown()
+            return
+
+        # 4.6 Desktop Folder Pass / Catch Game (바탕화면 폴더 패스 놀이)
+        if self._game_mode == "folder_pass":
+            holder = self._pass_holder
+            other = t if holder is p else p
+            if holder is None or holder._is_dragging or other._is_dragging:
+                self._stop_minigame()
+                return
+            if hasattr(holder, "carried_folder_widget"):
+                holder._reposition_carried_folder_widget()
+            elapsed = now - self._game_start_time
+            dx = other._pos_x - holder._pos_x
+            dy = other._pos_y - holder._pos_y
+            dist = math.hypot(dx, dy)
+            if dist > 115.0 and elapsed < 2.6:
+                prev_hx, prev_hy = holder._pos_x, holder._pos_y
+                spd = 210.0
+                holder._pos_x = max(min_x, min(max_x, holder._pos_x + (dx / max(1.0, dist)) * spd * dt))
+                holder._pos_y = max(min_y, min(max_y, holder._pos_y + (dy / max(1.0, dist)) * spd * dt))
+                holder._update_window_pos()
+                holder._sync_movement_facing(prev_hx, prev_hy, dt, dx, dy)
+            else:
+                # Hand off folder to partner!
+                if hasattr(holder, "carried_folder_widget"):
+                    holder.carried_folder_widget.hide()
+                holder._send_locomotion_batch(None, 0.0, 0.0, 0, force=True)
+                self._pass_count += 1
+                if self._pass_count >= 3:
+                    self._stop_minigame()
+                    self._face_each_other()
+                    p.trigger_3d_action("Proud", duration_ms=2200, emotion="proud")
+                    t.trigger_3d_action("HappySpin", duration_ms=2200, emotion="happy")
+                    p.speech_bubble.show_message(f"나이스 캐치! [{self._pass_label}] 패스 놀이 대성공! 📁✨", duration_ms=3000)
+                    t.speech_bubble.show_message("환상의 팀워크였다~! 다음엔 더 멀리 던져봐! 🎄📁", duration_ms=3000)
+                    self._last_social_time = now
+                    self._social_cooldown_sec = self._roll_social_cooldown()
+                else:
+                    self._pass_holder = other
+                    self._game_start_time = now
+                    if hasattr(other, "carried_folder_widget"):
+                        other.carried_folder_widget.set_folder(self._pass_label)
+                        other._reposition_carried_folder_widget()
+                        other.carried_folder_widget.show()
+                        other.carried_folder_widget.raise_()
+                    other.trigger_3d_action("Run", emotion="excited")
+                    other.speech_bubble.show_message(f"받아라~! 이번엔 {holder.char_display_name}한테 패스! 📁💨", duration_ms=2000)
+            return
+
+        # 4.7 Wake-Up Poke Prank (낮잠 콕콕 깨우기 장난 -> 짧은 술래잡기)
+        if self._game_mode == "wake_poke":
+            sleeper = self._wake_sleeper
+            poker = self._wake_poker
+            if sleeper is None or poker is None or sleeper._is_dragging or poker._is_dragging:
+                self._stop_minigame()
+                return
+            elapsed = now - self._game_start_time
+            dx = sleeper._pos_x - poker._pos_x
+            dy = sleeper._pos_y - poker._pos_y
+            dist = math.hypot(dx, dy)
+            if not self._wake_poked:
+                if dist > 88.0 and elapsed < 4.5:
+                    prev_px, prev_py = poker._pos_x, poker._pos_y
+                    spd = 125.0
+                    poker._pos_x = max(min_x, min(max_x, poker._pos_x + (dx / max(1.0, dist)) * spd * dt))
+                    poker._pos_y = max(min_y, min(max_y, poker._pos_y + (dy / max(1.0, dist)) * spd * dt))
+                    poker._update_window_pos()
+                    poker._sync_movement_facing(prev_px, prev_py, dt, dx, dy)
+                else:
+                    self._wake_poked = True
+                    self._game_start_time = now
+                    sleeper._phys_vx = 210.0 if dx >= 0 else -210.0
+                    sleeper.trigger_3d_action("Jump", duration_ms=1600, emotion="surprised")
+                    poker.trigger_3d_action("HappySpin", duration_ms=2000, emotion="excited")
+                    poker.speech_bubble.show_message("콕콕! 일어나서 나랑 놀자~! 👉😆", duration_ms=2200)
+                    sleeper.speech_bubble.show_message("핫!! 간지러워~ 거기 서!! 🏃💨", duration_ms=2200)
+            elif elapsed >= 1.9:
+                # Chain directly into quick playful tag!
+                self._tag_chaser = sleeper
+                self._tag_runner = poker
+                self._tag_duration = 5.0
+                self._game_start_time = now
+                self._game_mode = "tag"
+                poker._roam_waypoints = poker._generate_2d_desktop_waypoints(2)
+                for w in (sleeper, poker):
+                    w.trigger_3d_action("Run", emotion="excited")
+            return
+
+        # 4.8 Dual-Pet Sports Rally (축구, 농구, 배드민턴, 테니스, 배구)
+        if self._game_mode == "sports":
+            sender = self._sport_from_pet
+            receiver = self._sport_to_pet
+            if sender is None or receiver is None or sender._is_dragging or receiver._is_dragging:
+                self._stop_minigame()
+                return
+            spec = DUAL_SPORTS_CATALOG.get(self._sport_key, DUAL_SPORTS_CATALOG["soccer"])
+            rally_dur = max(0.45, float(spec.get("rally_speed", 0.95)))
+            self._sport_t += dt / rally_dur
+            u = min(1.0, self._sport_t)
+
+            # Endpoints at each pet's center-chest height
+            x0 = sender._pos_x + sender.WINDOW_W * 0.5
+            y0 = sender._pos_y + 420.0 - 95.0 * sender._scale_factor
+            x1 = receiver._pos_x + receiver.WINDOW_W * 0.5
+            y1 = receiver._pos_y + 420.0 - 95.0 * receiver._scale_factor
+            ground_y = max(y0, y1) + 28.0
+            arc_h = float(spec.get("arc_height", 110.0))
+
+            bx = x0 + (x1 - x0) * u
+            if bool(spec.get("bounces", False)) and u > 0.52:
+                # Two-hop realistic bounce trajectory for soccer/basketball/tennis
+                u2 = (u - 0.52) / 0.48
+                by = y0 + (y1 - y0) * u - math.sin(u2 * math.pi) * (arc_h * 0.48)
+            else:
+                by = y0 + (y1 - y0) * u - math.sin(u * math.pi) * arc_h
+            self._sport_spin = (self._sport_spin + dt * 520.0 * (1.0 if x1 >= x0 else -1.0)) % 360.0
+            self._sports_ball_widget.move_ball(bx, by, ground_y, self._sport_spin, self._sport_rally_count)
+
+            # Active receiver athletic sway footwork
+            sway_target_vx = math.sin(now * 4.5) * 45.0
+            receiver._pos_x = max(min_x, min(max_x, receiver._pos_x + sway_target_vx * dt * 0.35))
+            receiver._update_window_pos()
+
+            if u >= 1.0:
+                self._sport_rally_count += 1
+                self._face_each_other()
+                if self._sport_rally_count >= self._sport_target_rallies:
+                    self._sports_ball_widget.hide_ball()
+                    winner = receiver
+                    loser = sender
+                    self._stop_minigame()
+                    self._face_each_other()
+                    winner.trigger_3d_action("HappySpin", duration_ms=3000, emotion="proud")
+                    loser.trigger_3d_action("Jump", duration_ms=2600, emotion="excited")
+                    winner.speech_bubble.show_message(str(spec["win_line"]), duration_ms=3800)
+                    loser.speech_bubble.show_message(
+                        f"우와 대박!! {winner.char_display_name} 짱이다! 다음 판도 콜~!",
+                        duration_ms=3600,
+                    )
+                    if hasattr(winner, "rpg_state"):
+                        winner.rpg_state.gold += 40
+                        winner.rpg_state.add_pet_xp(25)
+                        winner.rpg_state.save()
+                        winner._sync_rpg_to_js()
+                    self._last_social_time = now
+                    self._social_cooldown_sec = self._roll_social_cooldown()
+                else:
+                    self._sport_t = 0.0
+                    self._sport_from_pet = receiver
+                    self._sport_to_pet = sender
+                    # Slight athletic bounce & hit exclamation!
+                    push = 115.0 if receiver._pos_x >= sender._pos_x else -115.0
+                    receiver._phys_vx = push
+                    receiver.trigger_3d_action("Jump", duration_ms=720, emotion="excited")
+                    hit_lines = list(spec.get("hit_lines") or ["나이스 패스! ⚡"])
+                    if (self._sport_rally_count % 2 == 1) or self._sport_rally_count == 1:
+                        receiver.speech_bubble.show_message(random.choice(hit_lines), duration_ms=1400)
+            return
+
+        # 4.9 Cooperative Shared Hobbies (캠핑, 집짓기, 낚시, 요리, 정원, 기타 합주)
+        if self._game_mode == "coop_hobby":
+            if p._is_dragging or t._is_dragging:
+                self._stop_minigame()
+                return
+            elapsed = now - self._game_start_time
+            spec_h = COOP_HOBBY_CATALOG.get(self._coop_hobby_key, COOP_HOBBY_CATALOG["camping"])
+            dur_s = max(6.0, float(spec_h.get("duration_ms", 10800)) / 1000.0)
+            if self._coop_phase == 0 and elapsed >= 4.2:
+                self._coop_phase = 1
+                p.speech_bubble.show_message(str(spec_h["mid_p"]), duration_ms=4200)
+                t.speech_bubble.show_message(str(spec_h["mid_t"]), duration_ms=4200)
+            elif elapsed >= dur_s:
+                self._stop_minigame()
+                self._face_each_other()
+                p.trigger_3d_action("HappySpin", duration_ms=2600, emotion="loving")
+                t.trigger_3d_action("Proud", duration_ms=2600, emotion="happy")
+                if hasattr(p, "rpg_state"):
+                    p.rpg_state.gold += 30
+                    p.rpg_state.add_pet_xp(20)
+                    p.rpg_state.save()
+                    p._sync_rpg_to_js()
+                p.speech_bubble.show_message(
+                    f"[{spec_h['title']}] 둘이 함께해서 대성공~! (+30G) ✨",
+                    duration_ms=3400,
+                )
+                t.speech_bubble.show_message("혼자보다 둘이 같이 하니까 진짜 백 배 재밌어~! 💖", duration_ms=3400)
+                self._last_social_time = now
+                self._social_cooldown_sec = self._roll_social_cooldown()
+            return
+
         # 5. Passive Physical Character-Body Collision Detection (Tight 3D body radius, never bubble collision!)
         self._check_physical_collision()
 
@@ -6856,25 +8477,41 @@ class MultiPetCoordinator(QObject):
         dy = self.ppong_win._pos_y - self.tree_win._pos_y
         dist = math.hypot(dx, dy)
 
-        if dist <= 300.0 or (now - self._last_social_time) >= self._social_cooldown_sec:
+        if dist <= 320.0 or (now - self._last_social_time) >= self._social_cooldown_sec:
             self._last_social_time = now
             self._social_cooldown_sec = self._roll_social_cooldown()
-            mode = self._interaction_cycle % 7
+            mode = self._interaction_cycle % 15
             self._interaction_cycle += 1
             if mode == 0:
-                self.start_running_race()
+                self.start_sports_match("soccer")
             elif mode == 1:
-                self.start_mutual_tag()
+                self.start_coop_hobby("camping")
             elif mode == 2:
-                self.start_friendly_duel()
+                self.start_sports_match("badminton")
             elif mode == 3:
-                self.greet_each_other()
+                self.start_running_race()
             elif mode == 4:
-                self.duet_dance()
+                self.start_coop_hobby("build_house")
             elif mode == 5:
-                self.share_snack()
+                self.start_peekaboo_prank()
+            elif mode == 6:
+                self.start_sports_match("basketball")
+            elif mode == 7:
+                self.start_mutual_tag()
+            elif mode == 8:
+                self.start_coop_hobby("fishing")
+            elif mode == 9:
+                self.start_folder_pass_game()
+            elif mode == 10:
+                self.start_sports_match(random.choice(["tennis", "volleyball"]))
+            elif mode == 11:
+                self.start_friendly_duel()
+            elif mode == 12:
+                self.start_wake_up_poke()
+            elif mode == 13:
+                self.duet_dance()
             else:
-                self.roam_together()
+                self.start_chatter_banter()
 
     def start_running_race(self) -> None:
         """Lines up Ppong-ppong-i and Tree at one side of the desktop and races to the opposite side with random speed boosts!"""
@@ -7142,6 +8779,218 @@ class MultiPetCoordinator(QObject):
         p.speech_bubble.show_message("트리야, 나란히 바탕화면 산책 가자~! 🗺️🌈", duration_ms=3400)
         t.speech_bubble.show_message("좋아 뽕뽕아! 발맞춰 걸어가자~! 🐾🎄🌟", duration_ms=3400)
 
+    def start_peekaboo_prank(self) -> None:
+        """One pet crouches in translucent stealth while the other searches, then pops out with a playful scare!"""
+        if self.is_any_in_arena():
+            return
+        self._cancel_social_finish()
+        self._last_social_time = time.perf_counter()
+        p, t = self.ppong_win, self.tree_win
+        for w in (p, t):
+            if not w.isVisible():
+                w.show_pet_from_tray()
+            w.cancel_all_active_actions()
+            w._decision_timer.stop()
+        self._arrange_pair_on_screen(280.0)
+        hider, seeker = (p, t) if random.random() < 0.5 else (t, p)
+        self._peek_hider = hider
+        self._peek_seeker = seeker
+        self._peek_popped = False
+        self._game_start_time = time.perf_counter()
+        self._game_last_tick = self._game_start_time
+        self._game_mode = "peekaboo"
+        hider._state = PetState.MINIGAME
+        seeker._state = PetState.MINIGAME
+        hider.trigger_3d_action("Sit", emotion="shy")
+        hider._run_js("typeof window.setPeekState === 'function' && window.setPeekState(true, 0.35);")
+        seeker.trigger_3d_action("Walk", emotion="curious")
+        seeker.speech_bubble.show_message(f"어라? {hider.char_display_name} 어디 숨었지~? 두리번 👀", duration_ms=2600)
+
+    def start_folder_pass_game(self) -> None:
+        """Both pets play playful catch across the desktop passing a real stolen desktop folder back and forth."""
+        if self.is_any_in_arena():
+            return
+        self._cancel_social_finish()
+        self._last_social_time = time.perf_counter()
+        p, t = self.ppong_win, self.tree_win
+        for w in (p, t):
+            if not w.isVisible():
+                w.show_pet_from_tray()
+            w.cancel_all_active_actions()
+            w._decision_timer.stop()
+        self._arrange_pair_on_screen(270.0)
+        icons = p._scan_real_desktop_icons()
+        folders = [it for it in icons if it.get("kind") == "folder"] or icons
+        self._pass_label = str(random.choice(folders).get("label")) if folders else "📁 놀이폴더"
+        holder = p if random.random() < 0.5 else t
+        self._pass_holder = holder
+        self._pass_count = 0
+        self._game_start_time = time.perf_counter()
+        self._game_last_tick = self._game_start_time
+        self._game_mode = "folder_pass"
+        for w in (p, t):
+            w._state = PetState.MINIGAME
+        if hasattr(holder, "carried_folder_widget"):
+            holder.carried_folder_widget.set_folder(self._pass_label)
+            holder._reposition_carried_folder_widget()
+            holder.carried_folder_widget.show()
+            holder.carried_folder_widget.raise_()
+        holder.trigger_3d_action("Run", emotion="excited")
+        other = t if holder is p else p
+        other.trigger_3d_action("Wave", emotion="happy")
+        holder.speech_bubble.show_message(f"야호! [{self._pass_label}] 패스 놀이 시작! 간다~! 📁💨", duration_ms=2400)
+
+    def start_wake_up_poke(self) -> None:
+        """One pet dozes off peacefully while the partner tiptoes over and pokes them awake into a chase."""
+        if self.is_any_in_arena():
+            return
+        self._cancel_social_finish()
+        self._last_social_time = time.perf_counter()
+        p, t = self.ppong_win, self.tree_win
+        for w in (p, t):
+            if not w.isVisible():
+                w.show_pet_from_tray()
+            w.cancel_all_active_actions()
+            w._decision_timer.stop()
+        self._arrange_pair_on_screen(250.0)
+        sleeper, poker = (t, p) if random.random() < 0.5 else (p, t)
+        self._wake_sleeper = sleeper
+        self._wake_poker = poker
+        self._wake_poked = False
+        self._game_start_time = time.perf_counter()
+        self._game_last_tick = self._game_start_time
+        self._game_mode = "wake_poke"
+        sleeper._state = PetState.MINIGAME
+        poker._state = PetState.MINIGAME
+        sleeper.trigger_3d_action("Sleepy", duration_ms=4200, emotion="sleepy")
+        sleeper.speech_bubble.show_message("새근새근... 낮잠 꿀맛이야... 💤", duration_ms=2500)
+        poker.trigger_3d_action("Walk", emotion="curious")
+        poker.speech_bubble.show_message(f"후후... {sleeper.char_display_name} 자네? 살금살금 콕 찔러야지! 👉😈", duration_ms=2400)
+
+    def start_chatter_banter(self) -> None:
+        """3-turn alternating contextual banter between Ppong and Tree reacting to the user's current activity."""
+        if self.is_any_in_arena():
+            return
+        self._cancel_social_finish()
+        self._last_social_time = time.perf_counter()
+        self._social_cooldown_sec = self._roll_social_cooldown()
+        p, t = self.ppong_win, self.tree_win
+        for w in (p, t):
+            if not w.isVisible():
+                w.show_pet_from_tray()
+            w.cancel_all_active_actions()
+        self._arrange_pair_on_screen(185.0)
+        self._face_each_other()
+        for w in (p, t):
+            w._state = PetState.INTERACTING
+
+        pkg_p = p.dialogue_engine.get_interactive_package(p)
+        sit = str(pkg_p.get("situation", "partner_chat"))
+        sit_ko = {
+            "coding": "열심히 코딩", "office": "열심히 문서 작업",
+            "browser": "웹 탐험", "media": "즐겁게 휴식",
+        }.get(sit, "멋지게 활약")
+        p.trigger_3d_action("Talk", duration_ms=3000, emotion="curious")
+        p.speech_bubble.show_message(f"트리야 봐봐! 오늘도 여기서 {sit_ko} 중이신데 완전 멋지지?! ✨", duration_ms=3200)
+
+        def _turn2() -> None:
+            if p._state != PetState.INTERACTING and t._state != PetState.INTERACTING:
+                return
+            t.trigger_3d_action("Jump", duration_ms=2600, emotion="happy")
+            t.speech_bubble.show_message("맞아 뽕뽕아! 우리가 옆에서 특급 응원 에너지 팍팍 쏴드리자! 🎄💪", duration_ms=3400)
+            self._schedule_social_finish(2500, _turn3)
+
+        def _turn3() -> None:
+            for w in (p, t):
+                w._state = PetState.IDLE
+                w._send_locomotion_batch(None, 0.0, 0.0, 0, force=True)
+                w._schedule_next_decision()
+            p.trigger_3d_action("HappySpin", duration_ms=2400, emotion="loving")
+            p.speech_bubble.show_message(
+                "우리 콤비 응원 받아주실래요~? 💕✨",
+                duration_ms=6400,
+                replies=[("🥰 둘 다 고마워!", "reply_pet"), ("🍬 간식 파티!", "reply_dual_pass"), ("💃 같이 춤춰!", "reply_dual_dance")],
+            )
+
+        self._schedule_social_finish(2400, _turn2)
+
+    def start_sports_match(self, sport_key: Optional[str] = None) -> None:
+        """Starts an animated dual-pet sports rally (soccer, basketball, badminton, tennis, volleyball)
+        across the desktop with parabolic ball trajectory & live SportsBallOverlayWidget."""
+        if self.is_any_in_arena():
+            return
+        self._cancel_social_finish()
+        self._last_social_time = time.perf_counter()
+        p, t = self.ppong_win, self.tree_win
+        for w in (p, t):
+            if not w.isVisible():
+                w.show_pet_from_tray()
+            w.cancel_all_active_actions()
+            w._decision_timer.stop()
+
+        if not sport_key or sport_key not in DUAL_SPORTS_CATALOG:
+            sport_key = random.choice(list(DUAL_SPORTS_CATALOG.keys()))
+        spec = DUAL_SPORTS_CATALOG[sport_key]
+        self._sport_key = sport_key
+        self._arrange_pair_on_screen(340.0)
+        self._face_each_other()
+
+        self._sport_from_pet = p
+        self._sport_to_pet = t
+        self._sport_t = 0.0
+        self._sport_rally_count = 0
+        self._sport_target_rallies = random.randint(5, 7)
+        self._sport_spin = 0.0
+        self._game_start_time = time.perf_counter()
+        self._game_last_tick = self._game_start_time
+        self._game_mode = "sports"
+
+        for w in (p, t):
+            w._state = PetState.MINIGAME
+        p.trigger_3d_action("Jump", emotion="excited")
+        t.trigger_3d_action("Wave", emotion="excited")
+        self._sports_ball_widget.start_sport(sport_key, always_on_top=p._always_on_top)
+        gx0 = p._pos_x + p.WINDOW_W * 0.5
+        gy0 = p._pos_y + 420.0 - 95.0 * p._scale_factor
+        self._sports_ball_widget.move_ball(gx0, gy0, gy0 + 28.0, 0.0, 0)
+
+        p.speech_bubble.show_message(str(spec["start_p"]), duration_ms=2600)
+        t.speech_bubble.show_message(str(spec["start_t"]), duration_ms=2600)
+
+    def start_coop_hobby(self, hobby_key: Optional[str] = None) -> None:
+        """Gathers both Ppong-ppong-i and Tree side-by-side to cooperatively enjoy camping,
+        house building, fishing, cooking, gardening, or acoustic guitar concert together."""
+        if self.is_any_in_arena():
+            return
+        self._cancel_social_finish()
+        self._last_social_time = time.perf_counter()
+        p, t = self.ppong_win, self.tree_win
+        for w in (p, t):
+            if not w.isVisible():
+                w.show_pet_from_tray()
+            w.cancel_all_active_actions()
+            w._decision_timer.stop()
+
+        if not hobby_key or hobby_key not in COOP_HOBBY_CATALOG:
+            hobby_key = random.choice(list(COOP_HOBBY_CATALOG.keys()))
+        spec_h = COOP_HOBBY_CATALOG[hobby_key]
+        self._coop_hobby_key = hobby_key
+        self._coop_phase = 0
+        self._arrange_pair_on_screen(175.0)
+        self._face_each_other()
+
+        self._game_start_time = time.perf_counter()
+        self._game_last_tick = self._game_start_time
+        self._game_mode = "coop_hobby"
+
+        for w in (p, t):
+            w._state = PetState.MINIGAME
+            w._run_js(f"typeof window.playSoloAction === 'function' && window.playSoloAction('{hobby_key}');")
+        QTimer.singleShot(140, lambda: self._game_mode == "coop_hobby" and self._face_each_other())
+
+        p.speech_bubble.show_message(str(spec_h["msg_p"]), duration_ms=3900)
+        t.speech_bubble.show_message(str(spec_h["msg_t"]), duration_ms=3900)
+
 
 def _handle_unhandled_exception(exc_type, exc_value, exc_traceback):
     if issubclass(exc_type, KeyboardInterrupt):
@@ -7197,10 +9046,12 @@ def main() -> int:
 
     def _cleanup() -> None:
         typing_tracker.stop()
-        coordinator._social_timer.stop()
-        coordinator._collision_timer.stop()
+        coordinator.stop()
         if hasattr(coordinator, "cairn_manager"):
             coordinator.cairn_manager.cleanup()
+        if hasattr(coordinator, "_sports_ball_widget"):
+            coordinator._sports_ball_widget.hide_ball()
+            coordinator._sports_ball_widget.close()
         try:
             shared_chat.cleanup()
         except Exception:

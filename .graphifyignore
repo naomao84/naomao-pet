@@ -1,0 +1,10 @@
+﻿.venv/
+dist/
+build/
+.tools/
+node_modules/
+__pycache__/
+graphify-out/
+*.glb
+*.png
+*.jpg

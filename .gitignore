@@ -60,3 +60,7 @@ pet_rpg_save.json
 Thumbs.db
 Desktop.ini
 
+
+# AI token-optimization tool repos / outputs
+.tools/
+graphify-out/

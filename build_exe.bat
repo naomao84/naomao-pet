@@ -24,6 +24,8 @@ echo [INFO] Packaging Minipet into a single-file executable...
     --add-data "index.html;." ^
     --add-data "solo_play.js;." ^
     --add-data "world_rpg_defense.js;." ^
+    --add-data "office_defense_enemies.js;." ^
+    --add-data "office_defense_towers.js;." ^
     --add-data "alarm_3d.html;." ^
     --add-data "vendor;vendor" ^
     --add-data "assets;assets" ^

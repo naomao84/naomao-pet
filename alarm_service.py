@@ -92,7 +92,7 @@ class AlarmManager(QObject):
         super().__init__(parent)
         self._alarms: Dict[str, AlarmItem] = {}
         self._check_timer = QTimer(self)
-        self._check_timer.setInterval(500)  # Check every 500ms
+        self._check_timer.setInterval(1500)  # Check every 1500ms
         self._check_timer.timeout.connect(self._check_alarms)
         self._check_timer.start()
 

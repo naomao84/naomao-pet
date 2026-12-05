@@ -10,6 +10,7 @@ special desktop actions, emotions, assistant utilities, settings, hide, and quit
 from __future__ import annotations
 
 import math
+import time
 from typing import Callable, Optional
 
 from PyQt6.QtCore import (
@@ -394,6 +395,7 @@ class RadialSubPanel(QWidget):
         self._position_beside_ring(btn_global_center)
         self.show()
         self.raise_()
+        self.activateWindow()
 
     def refresh_if_open(self) -> None:
         if not self.isVisible() or not self._active_key:
@@ -504,6 +506,8 @@ class RadialSubPanel(QWidget):
                 ("거미줄 스윙", pet.start_spider_swing),
                 ("숨바꼭질", pet.start_hide_and_seek),
                 ("화면 훔치기", pet.start_screen_content_heist),
+                ("폴더 들고 도망", pet.start_folder_heist_prank),
+                ("마우스 훔치기", pet.start_cursor_steal_prank),
                 ("불꽃 축제", lambda: pet.start_magic_doodle("fireworks")),
                 ("무지개 낙서", lambda: pet.start_magic_doodle()),
                 ("슈퍼맨 비행", lambda: pet.start_superman_fly()),
@@ -524,9 +528,21 @@ class RadialSubPanel(QWidget):
                 p_grid = QGridLayout()
                 p_grid.setSpacing(6)
                 partner_specs: list[tuple[str, Callable[[], None]]] = [
+                    ("⚽ 축구 시합", lambda: coord.start_sports_match("soccer")),
+                    ("🏀 농구 대결", lambda: coord.start_sports_match("basketball")),
+                    ("🏸 배드민턴", lambda: coord.start_sports_match("badminton")),
+                    ("🎾 테니스·배구", lambda: coord.start_sports_match(None)),
+                    ("🏕️ 둘이 캠핑", lambda: coord.start_coop_hobby("camping")),
+                    ("🏠 함께 집짓기", lambda: coord.start_coop_hobby("build_house")),
+                    ("🎣 나란히 낚시", lambda: coord.start_coop_hobby("fishing")),
+                    ("🍳 듀오 요리·합주", lambda: coord.start_coop_hobby(None)),
                     ("달리기 시합", coord.start_running_race),
                     ("서로 술래잡기", coord.start_mutual_tag),
                     ("1:1 박치기 대결", coord.start_friendly_duel),
+                    ("까꿍 놀래키기", coord.start_peekaboo_prank),
+                    ("폴더 패스놀이", coord.start_folder_pass_game),
+                    ("낮잠 깨우기", coord.start_wake_up_poke),
+                    ("꽁냥 수다타임", coord.start_chatter_banter),
                     ("둘이 인사", coord.greet_each_other),
                     ("함께 춤추기", coord.duet_dance),
                     ("간식 파티", coord.share_snack),
@@ -552,10 +568,29 @@ class RadialSubPanel(QWidget):
 
         elif key == "emotion":
             self._title_lbl.setText("감정 & 간식")
-            self.setFixedWidth(286)
+            self.setFixedWidth(296)
             self._body_layout.addWidget(
-                self._make_btn("간식 주기", pet.feed_snack, featured=True, font_px=14)
+                self._make_btn("랜덤 간식 던져주기 🎁", lambda: pet.feed_snack(drop_on_desktop=True), featured=True, font_px=13)
             )
+            self._body_layout.addWidget(self._section_label("맛있는 음식 & 간식 주기"))
+            snack_grid = QGridLayout()
+            snack_grid.setSpacing(5)
+            snack_items = [
+                ("🍬 솜사탕", "cotton_candy"),
+                ("🍪 별쿠키", "star_cookie"),
+                ("🍓 케이크", "strawberry_cake"),
+                ("🍗 치킨도시락", "chicken_bento"),
+                ("🍕 치즈피자", "cheese_pizza"),
+                ("🧋 버블티", "bubble_tea"),
+            ]
+            for s_idx, (s_lbl, s_key) in enumerate(snack_items):
+                sr, sc = divmod(s_idx, 2)
+                snack_grid.addWidget(
+                    self._make_btn(s_lbl, lambda k=s_key: pet.feed_snack(k, drop_on_desktop=True), font_px=12, pad="5px 6px"),
+                    sr,
+                    sc,
+                )
+            self._body_layout.addLayout(snack_grid)
             self._body_layout.addWidget(self._section_label("감정 표현"))
             grid = QGridLayout()
             grid.setSpacing(6)
@@ -693,8 +728,8 @@ class RadialSubPanel(QWidget):
             self._body_layout.addWidget(self._section_label("캐릭터 크기"))
             size_row = QHBoxLayout()
             size_row.setSpacing(5)
-            cur_scale = round(float(getattr(pet, "_scale_factor", 0.10)), 2)
-            scales = [0.10, 0.30, 0.50, 0.80, 1.00]
+            cur_scale = round(float(getattr(pet, "_scale_factor", 0.20)), 2)
+            scales = [0.10, 0.20, 0.30, 0.50, 0.80, 1.00]
             closest = min(scales, key=lambda v: abs(v - cur_scale))
             for s in scales:
                 def _set_size(val=s) -> None:
@@ -838,7 +873,7 @@ class RadialFloatingMenu(QWidget):
 
     # 9 orbital items arranged clockwise from 12:00 (-90 deg), spaced 40 deg apart
     BUTTON_SPECS: list[tuple[str, str, bool, bool]] = [
-        ("chat", "Gemini", True, True),        # 0: 12:00 -90 deg (featured terracotta)
+        ("chat", "AI 대화", True, True),        # 0: 12:00 -90 deg (featured terracotta)
         ("world", "월드", False, False),     # 1: -50 deg
         ("play", "놀이", False, False),      # 2: -10 deg
         ("action", "액션", False, False),    # 3: +30 deg
@@ -922,6 +957,7 @@ class RadialFloatingMenu(QWidget):
         return None
 
     def open_around_pet(self) -> None:
+        self._opened_at = time.perf_counter()
         self._hover_idx = None
         self._active_sub_idx = None
         self._pill_hovered = False
@@ -944,7 +980,7 @@ class RadialFloatingMenu(QWidget):
 
     def reposition_around_pet(self) -> None:
         pet = self._pet
-        scale = float(getattr(pet, "_scale_factor", 0.10))
+        scale = float(getattr(pet, "_scale_factor", 0.20))
         ring_scale = 1.0 if scale <= 0.35 else min(1.52, 1.0 + (scale - 0.35) * 1.65)
         self._ring_scale = ring_scale
         self._orbit_r = self.ORBIT_R * ring_scale
@@ -990,6 +1026,15 @@ class RadialFloatingMenu(QWidget):
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if self.isVisible() and event.type() == QEvent.Type.MouseButtonPress:
+            if (time.perf_counter() - getattr(self, "_opened_at", 0.0)) < 0.42:
+                return super().eventFilter(watched, event)
+            if isinstance(watched, QWidget) and (
+                watched is self
+                or watched is self._sub_panel
+                or self.isAncestorOf(watched)
+                or self._sub_panel.isAncestorOf(watched)
+            ):
+                return super().eventFilter(watched, event)
             if hasattr(event, "globalPosition"):
                 gp = event.globalPosition().toPoint()
             else:
@@ -1064,10 +1109,16 @@ class RadialFloatingMenu(QWidget):
             event.accept()
             return
         elif event.button() == Qt.MouseButton.RightButton:
+            if (time.perf_counter() - getattr(self, "_opened_at", 0.0)) < 0.42:
+                event.accept()
+                return
             self.close_all()
             event.accept()
             return
         super().mousePressEvent(event)
+
+    def contextMenuEvent(self, event) -> None:
+        event.accept()
 
     def keyPressEvent(self, event) -> None:
         if event.key() == Qt.Key.Key_Escape:

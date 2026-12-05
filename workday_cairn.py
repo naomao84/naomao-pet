@@ -501,8 +501,8 @@ class CarriedStoneWidget(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self._palette_idx: int = 0
         self._is_capstone: bool = False
-        self._scale_factor: float = 0.10
-        self.set_scale_factor(0.10)
+        self._scale_factor: float = 0.20
+        self.set_scale_factor(0.20)
         self.hide()
 
     def set_scale_factor(self, scale: float) -> None:

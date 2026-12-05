@@ -268,8 +268,9 @@ class ChatBubbleWidget(QFrame):
         lbl.setWordWrap(True)
         lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         lbl.setStyleSheet(
-            f"color: {'#ffffff' if is_user else '#f1f5f9'}; "
-            "font-size: 12.5px; line-height: 1.42; background: transparent; border: none;"
+            f"color: {'#ffffff' if is_user else '#2B201B'}; "
+            "font-family: 'Jua', 'Pretendard', 'Malgun Gothic'; "
+            "font-size: 14.5px; line-height: 1.48; background: transparent; border: none;"
         )
         b_layout.addWidget(lbl)
 
@@ -279,25 +280,17 @@ class ChatBubbleWidget(QFrame):
                 Qt.AlignmentFlag.AlignRight if is_user else Qt.AlignmentFlag.AlignLeft
             )
             t_lbl.setStyleSheet(
-                "color: rgba(203, 213, 225, 0.72); font-size: 10px; "
+                f"color: {'rgba(255, 255, 255, 0.82)' if is_user else '#8C7A6B'}; font-size: 11.5px; "
                 "background: transparent; border: none;"
             )
             b_layout.addWidget(t_lbl)
 
-        bg = (
-            "qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 rgba(79,70,229,0.92),stop:1 rgba(124,58,237,0.92))"
-            if is_user
-            else "rgba(30, 41, 59, 0.88)"
-        )
-        border = (
-            "rgba(167, 139, 250, 0.45)"
-            if is_user
-            else "rgba(148, 163, 184, 0.25)"
-        )
+        bg = "#C85A32" if is_user else "#FFFFFF"
+        border = "#B54D28" if is_user else "#E5D7C8"
         bubble.setStyleSheet(
-            f"QFrame#msgBubble {{ background: {bg}; border: 1px solid {border}; border-radius: 13px; }}"
+            f"QFrame#msgBubble {{ background: {bg}; border: 1.5px solid {border}; border-radius: 15px; }}"
         )
-        bubble.setMaximumWidth(370)
+        bubble.setMaximumWidth(400)
 
         if is_user:
             outer.addStretch(1)
@@ -401,7 +394,7 @@ class FloatingChatWindow(QWidget):
         self._is_wide = False
         self._pinned_on_top = True
         self._gemini_loaded = False
-        self._active_tab = "gemini"
+        self._active_tab = "local"
         self._popup_dialogs: list = []
         self._gemini_profile: Optional[QWebEngineProfile] = None
         self._gemini_view: Optional[QWebEngineView] = None
@@ -450,51 +443,51 @@ class FloatingChatWindow(QWidget):
 
         self._owner_badge = QLabel("🦄 뽕뽕이")
         self._owner_badge.setStyleSheet(
-            "color: #e2e8f0; font-size: 12px; font-weight: 700; "
-            "background: rgba(51, 65, 85, 0.72); border: 1px solid rgba(148, 163, 184, 0.28); "
-            "border-radius: 10px; padding: 3px 9px;"
+            "color: #2E221D; font-family: 'Jua', 'Pretendard'; font-size: 13.5px; font-weight: 700; "
+            "background: #F4EBE0; border: 1.5px solid #DECBB6; "
+            "border-radius: 11px; padding: 3px 10px;"
         )
         header.addWidget(self._owner_badge)
 
+        self._tab_local_btn = QPushButton("🤖 Raon AI")
         self._tab_gemini_btn = QPushButton("✨ Gemini 웹")
-        self._tab_local_btn = QPushButton("🤖 로컬 AI")
-        for btn in (self._tab_gemini_btn, self._tab_local_btn):
+        for btn in (self._tab_local_btn, self._tab_gemini_btn):
             btn.setCheckable(True)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.setFixedHeight(28)
-        self._tab_gemini_btn.clicked.connect(lambda: self._switch_tab("gemini"))
+            btn.setFixedHeight(30)
         self._tab_local_btn.clicked.connect(lambda: self._switch_tab("local"))
-        header.addWidget(self._tab_gemini_btn)
+        self._tab_gemini_btn.clicked.connect(lambda: self._switch_tab("gemini"))
         header.addWidget(self._tab_local_btn)
+        header.addWidget(self._tab_gemini_btn)
 
         header.addStretch(1)
 
         self._ext_header_btn = QPushButton("🌐 앱 창")
         self._ext_header_btn.setToolTip("Chrome/Edge 공식 Gemini 독립 창으로 열기")
         self._ext_header_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._ext_header_btn.setFixedHeight(27)
+        self._ext_header_btn.setFixedHeight(29)
         self._ext_header_btn.setStyleSheet(
-            "QPushButton { background: rgba(56, 189, 248, 0.22); color: #bae6fd; "
-            "border: 1px solid rgba(56, 189, 248, 0.45); border-radius: 9px; "
-            "font-size: 11px; font-weight: 700; padding: 2px 9px; }"
-            "QPushButton:hover { background: rgba(56, 189, 248, 0.38); color: #ffffff; }"
+            "QPushButton { background: #FFF5EE; color: #C85A32; "
+            "border: 1.5px solid #DECBB6; border-radius: 10px; "
+            "font-family: 'Pretendard'; font-size: 12.5px; font-weight: 700; padding: 2px 10px; }"
+            "QPushButton:hover { background: #C85A32; color: #FFFFFF; border-color: #C85A32; }"
         )
         self._ext_header_btn.clicked.connect(self._on_launch_external_app)
         header.addWidget(self._ext_header_btn)
 
         btn_css = (
-            "QPushButton { background: rgba(51, 65, 85, 0.65); color: #cbd5e1; "
-            "border: 1px solid rgba(148, 163, 184, 0.25); border-radius: 9px; "
-            "font-size: 12px; font-weight: 700; }"
-            "QPushButton:hover { background: rgba(99, 102, 241, 0.55); color: #ffffff; }"
-            "QPushButton:checked { background: rgba(79, 70, 229, 0.72); color: #ffffff; "
-            "border-color: rgba(165, 180, 252, 0.65); }"
+            "QPushButton { background: #FFFFFF; color: #5C4B42; "
+            "border: 1.5px solid #E2D5C8; border-radius: 9px; "
+            "font-size: 13px; font-weight: 700; }"
+            "QPushButton:hover { background: #FFF5EE; color: #C85A32; border-color: #C85A32; }"
+            "QPushButton:checked { background: #C85A32; color: #FFFFFF; "
+            "border-color: #B54D28; }"
         )
 
         self._pin_btn = QPushButton("📌")
         self._pin_btn.setCheckable(True)
         self._pin_btn.setChecked(True)
-        self._pin_btn.setFixedSize(27, 27)
+        self._pin_btn.setFixedSize(29, 29)
         self._pin_btn.setToolTip("항상 위 고정 토글")
         self._pin_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._pin_btn.setStyleSheet(btn_css)
@@ -503,7 +496,7 @@ class FloatingChatWindow(QWidget):
 
         self._wide_btn = QPushButton("⤢")
         self._wide_btn.setCheckable(True)
-        self._wide_btn.setFixedSize(27, 27)
+        self._wide_btn.setFixedSize(29, 29)
         self._wide_btn.setToolTip("넓은 보기 / 기본 보기 전환 (560x740 ↔ 760x820)")
         self._wide_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._wide_btn.setStyleSheet(btn_css)
@@ -511,12 +504,12 @@ class FloatingChatWindow(QWidget):
         header.addWidget(self._wide_btn)
 
         close_btn = QPushButton("✕")
-        close_btn.setFixedSize(27, 27)
+        close_btn.setFixedSize(29, 29)
         close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         close_btn.setStyleSheet(
-            "QPushButton { background: rgba(239, 68, 68, 0.28); color: #fecaca; "
-            "border: 1px solid rgba(248, 113, 113, 0.35); border-radius: 9px; font-weight: 700; }"
-            "QPushButton:hover { background: rgba(239, 68, 68, 0.78); color: #ffffff; }"
+            "QPushButton { background: #FCECE8; color: #B94D27; "
+            "border: 1.5px solid #EBC4B8; border-radius: 9px; font-weight: 700; font-size: 13px; }"
+            "QPushButton:hover { background: #C85A32; color: #FFFFFF; border-color: #B54D28; }"
         )
         close_btn.clicked.connect(self.hide)
         header.addWidget(close_btn)
@@ -534,7 +527,7 @@ class FloatingChatWindow(QWidget):
         footer.setSpacing(6)
         self._footer_hint = QLabel("드래그 이동 · 모서리 크기 조절 · Ctrl+G 빠른 토글")
         self._footer_hint.setStyleSheet(
-            "color: rgba(148, 163, 184, 0.78); font-size: 10.5px; background: transparent;"
+            "color: #8C7A6B; font-size: 11.5px; background: transparent;"
         )
         footer.addWidget(self._footer_hint)
         footer.addStretch(1)
@@ -544,7 +537,7 @@ class FloatingChatWindow(QWidget):
         footer.addWidget(grip, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom)
         root.addLayout(footer)
 
-        self._switch_tab("gemini", load_now=False)
+        self._switch_tab("local", load_now=False)
 
     def _build_gemini_web_page(self) -> QWidget:
         page = QWidget()
@@ -558,14 +551,14 @@ class FloatingChatWindow(QWidget):
         nav.setSpacing(4)
 
         nav_btn_css = (
-            "QPushButton { background: rgba(30, 41, 59, 0.78); color: #e2e8f0; "
-            "border: 1px solid rgba(148, 163, 184, 0.25); border-radius: 8px; "
-            "font-size: 11px; font-weight: 600; padding: 3px 8px; }"
-            "QPushButton:hover { background: rgba(56, 189, 248, 0.30); border-color: rgba(56, 189, 248, 0.55); }"
+            "QPushButton { background: #FFFFFF; color: #2E221D; "
+            "border: 1.5px solid #E2D5C8; border-radius: 9px; "
+            "font-size: 12px; font-weight: 700; padding: 3px 9px; }"
+            "QPushButton:hover { background: #FFF5EE; color: #C85A32; border-color: #C85A32; }"
         )
 
         self._web_back_btn = QPushButton("◀")
-        self._web_back_btn.setFixedSize(26, 25)
+        self._web_back_btn.setFixedSize(28, 27)
         self._web_back_btn.setStyleSheet(nav_btn_css)
         self._web_back_btn.clicked.connect(
             lambda: self._gemini_view.back() if self._gemini_view is not None else None
@@ -573,13 +566,13 @@ class FloatingChatWindow(QWidget):
         nav.addWidget(self._web_back_btn)
 
         self._web_reload_btn = QPushButton("⟳")
-        self._web_reload_btn.setFixedSize(26, 25)
+        self._web_reload_btn.setFixedSize(28, 27)
         self._web_reload_btn.setStyleSheet(nav_btn_css)
         self._web_reload_btn.clicked.connect(self._reload_gemini_web)
         nav.addWidget(self._web_reload_btn)
 
         self._web_home_btn = QPushButton("✨ Gemini 홈")
-        self._web_home_btn.setFixedHeight(25)
+        self._web_home_btn.setFixedHeight(27)
         self._web_home_btn.setStyleSheet(nav_btn_css)
         self._web_home_btn.clicked.connect(
             lambda: self.load_gemini_url(GEMINI_APP_URL)
@@ -588,29 +581,29 @@ class FloatingChatWindow(QWidget):
 
         self._web_status_lbl = QLabel("대기 중")
         self._web_status_lbl.setStyleSheet(
-            "color: #93c5fd; font-size: 11px; padding: 0 6px; background: transparent;"
+            "color: #7A675E; font-size: 12px; font-weight: 600; padding: 0 6px; background: transparent;"
         )
         nav.addWidget(self._web_status_lbl, 1)
 
         zoom_out_btn = QPushButton("A-")
-        zoom_out_btn.setFixedSize(28, 25)
+        zoom_out_btn.setFixedSize(30, 27)
         zoom_out_btn.setStyleSheet(nav_btn_css)
         zoom_out_btn.clicked.connect(lambda: self._adjust_web_zoom(-0.1))
         nav.addWidget(zoom_out_btn)
 
         zoom_in_btn = QPushButton("A+")
-        zoom_in_btn.setFixedSize(28, 25)
+        zoom_in_btn.setFixedSize(30, 27)
         zoom_in_btn.setStyleSheet(nav_btn_css)
         zoom_in_btn.clicked.connect(lambda: self._adjust_web_zoom(+0.1))
         nav.addWidget(zoom_in_btn)
 
         launch_btn = QPushButton("🌐 앱 창으로 열기")
-        launch_btn.setFixedHeight(25)
+        launch_btn.setFixedHeight(27)
         launch_btn.setStyleSheet(
-            "QPushButton { background: rgba(79, 70, 229, 0.72); color: #ffffff; "
-            "border: 1px solid rgba(165, 180, 252, 0.55); border-radius: 8px; "
-            "font-size: 11px; font-weight: 700; padding: 3px 9px; }"
-            "QPushButton:hover { background: rgba(99, 102, 241, 0.92); }"
+            "QPushButton { background: #C85A32; color: #FFFFFF; "
+            "border: 1.5px solid #B54D28; border-radius: 9px; "
+            "font-size: 12px; font-weight: 700; padding: 3px 10px; }"
+            "QPushButton:hover { background: #DD7048; }"
         )
         launch_btn.clicked.connect(self._on_launch_external_app)
         nav.addWidget(launch_btn)
@@ -654,30 +647,15 @@ class FloatingChatWindow(QWidget):
         self._web_container = QFrame()
         self._web_container.setObjectName("geminiWebFrame")
         self._web_container.setStyleSheet(
-            "QFrame#geminiWebFrame { background: rgba(15, 23, 42, 0.92); "
-            "border: 1px solid rgba(148, 163, 184, 0.25); border-radius: 12px; }"
+            "QFrame#geminiWebFrame { background: #FFFFFF; "
+            "border: 1.5px solid #E2D5C8; border-radius: 13px; }"
         )
         wc_lay = QVBoxLayout(self._web_container)
         wc_lay.setContentsMargins(4, 4, 4, 4)
         wc_lay.setSpacing(0)
+        self._gemini_wc_lay = wc_lay
 
-        if WEBENGINE_CHAT_AVAILABLE:
-            self._gemini_profile = get_shared_gemini_profile(self._data_dir, QApplication.instance())
-            view = QWebEngineView(self._web_container)
-            page_obj = _GeminiWebPage(
-                self._gemini_profile,
-                popup_factory=self._create_oauth_popup,
-                parent=view,
-            )
-            view.setPage(page_obj)
-            view.setZoomFactor(0.95)
-            view.loadStarted.connect(self._on_web_load_started)
-            view.loadFinished.connect(self._on_web_load_finished)
-            view.urlChanged.connect(self._on_web_url_changed)
-            self._gemini_view = view
-            self._gemini_page = page_obj
-            wc_lay.addWidget(view, 1)
-        else:
+        if not WEBENGINE_CHAT_AVAILABLE:
             fallback_lbl = QLabel(
                 "PyQt6-WebEngine이 비활성화되어 있어요.\n"
                 "상단의 [🌐 앱 창으로 열기] 버튼으로 Google Gemini를 바로 열 수 있어요!"
@@ -712,24 +690,24 @@ class FloatingChatWindow(QWidget):
         for label, cb in btn_specs:
             b = QPushButton(label)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.setFixedHeight(25)
+            b.setFixedHeight(28)
             b.setStyleSheet(
-                "QPushButton { background: rgba(30, 41, 59, 0.72); color: #e2e8f0; "
-                "border: 1px solid rgba(148, 163, 184, 0.22); border-radius: 8px; "
-                "font-size: 11px; font-weight: 600; padding: 2px 7px; }"
-                "QPushButton:hover { background: rgba(99, 102, 241, 0.45); }"
+                "QPushButton { background: #FFFFFF; color: #2E221D; "
+                "border: 1.5px solid #E2D5C8; border-radius: 9px; "
+                "font-family: 'Pretendard'; font-size: 12.5px; font-weight: 600; padding: 2px 8px; }"
+                "QPushButton:hover { background: #FFF5EE; color: #C85A32; border-color: #C85A32; }"
             )
             b.clicked.connect(cb)
             qbar.addWidget(b)
 
         qbar.addStretch(1)
         clear_btn = QPushButton("🗑️")
-        clear_btn.setFixedSize(26, 25)
+        clear_btn.setFixedSize(28, 28)
         clear_btn.setToolTip("로컬 대화 기록 비우기")
         clear_btn.setStyleSheet(
-            "QPushButton { background: rgba(30, 41, 59, 0.72); color: #cbd5e1; "
-            "border: 1px solid rgba(148, 163, 184, 0.22); border-radius: 8px; }"
-            "QPushButton:hover { background: rgba(239, 68, 68, 0.45); color: #fff; }"
+            "QPushButton { background: #FFFFFF; color: #7A675E; "
+            "border: 1.5px solid #E2D5C8; border-radius: 9px; }"
+            "QPushButton:hover { background: #FCECE8; color: #B94D27; border-color: #C85A32; }"
         )
         clear_btn.clicked.connect(self._clear_history)
         qbar.addWidget(clear_btn)
@@ -740,10 +718,10 @@ class FloatingChatWindow(QWidget):
         self.history_area.setWidgetResizable(True)
         self.history_area.setFrameShape(QFrame.Shape.NoFrame)
         self.history_area.setStyleSheet(
-            "QScrollArea { background: rgba(15, 23, 42, 0.58); border-radius: 12px; "
-            "border: 1px solid rgba(148, 163, 184, 0.16); }"
+            "QScrollArea { background: #F5EFE6; border-radius: 14px; "
+            "border: 1.5px solid #E2D5C8; }"
             "QScrollBar:vertical { width: 6px; background: transparent; }"
-            "QScrollBar::handle:vertical { background: rgba(148, 163, 184, 0.35); border-radius: 3px; }"
+            "QScrollBar::handle:vertical { background: #D2BFA9; border-radius: 3px; }"
         )
         self.history_container = QWidget()
         self.history_container.setStyleSheet("background: transparent;")
@@ -757,7 +735,7 @@ class FloatingChatWindow(QWidget):
         # Typing Indicator & Prompt Bar
         self.typing_lbl = QLabel("")
         self.typing_lbl.setVisible(False)
-        self.typing_lbl.setStyleSheet("color: #93c5fd; font-size: 11.5px; padding-left: 6px;")
+        self.typing_lbl.setStyleSheet("color: #C85A32; font-size: 13px; font-weight: 600; padding-left: 6px;")
         layout.addWidget(self.typing_lbl)
 
         self.prompt_combo = QComboBox()
@@ -765,9 +743,9 @@ class FloatingChatWindow(QWidget):
         for p in QUICK_PROMPTS:
             self.prompt_combo.addItem(p)
         self.prompt_combo.setStyleSheet(
-            "QComboBox { background: rgba(30, 41, 59, 0.72); color: #cbd5e1; "
-            "border: 1px solid rgba(148, 163, 184, 0.22); border-radius: 9px; "
-            "padding: 4px 10px; font-size: 11.5px; }"
+            "QComboBox { background: #FFFFFF; color: #2E221D; "
+            "border: 1.5px solid #E2D5C8; border-radius: 10px; "
+            "padding: 5px 10px; font-size: 13px; font-weight: 600; }"
         )
         self.prompt_combo.currentIndexChanged.connect(self._on_quick_prompt_picked)
         layout.addWidget(self.prompt_combo)
@@ -775,25 +753,25 @@ class FloatingChatWindow(QWidget):
         input_row = QHBoxLayout()
         input_row.setSpacing(6)
         self.input_edit = QLineEdit()
-        self.input_edit.setPlaceholderText("로컬 AI에게 말 걸기 또는 액션 명령...")
-        self.input_edit.setFixedHeight(36)
+        self.input_edit.setPlaceholderText("미니펫에게 말 걸기 또는 액션 명령...")
+        self.input_edit.setFixedHeight(40)
         self.input_edit.setStyleSheet(
-            "QLineEdit { background: rgba(30, 41, 59, 0.88); color: #f8fafc; "
-            "border: 1px solid rgba(148, 163, 184, 0.32); border-radius: 11px; "
-            "padding: 0 12px; font-size: 12.5px; }"
-            "QLineEdit:focus { border-color: #818cf8; }"
+            "QLineEdit { background: #FFFFFF; color: #2B201B; "
+            "border: 1.5px solid #DECBB6; border-radius: 12px; "
+            "padding: 0 13px; font-family: 'Jua', 'Pretendard'; font-size: 14.5px; }"
+            "QLineEdit:focus { border-color: #C85A32; }"
         )
         self.input_edit.returnPressed.connect(self._submit)
         input_row.addWidget(self.input_edit, 1)
 
-        self.send_btn = QPushButton("전송 ✦")
-        self.send_btn.setFixedSize(72, 36)
+        self.send_btn = QPushButton("보내기 ✦")
+        self.send_btn.setFixedSize(82, 40)
         self.send_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.send_btn.setStyleSheet(
-            "QPushButton { background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #6366f1,stop:1 #8b5cf6); "
-            "color: #ffffff; border: none; border-radius: 11px; font-size: 12.5px; font-weight: 700; }"
-            "QPushButton:hover { background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #818cf8,stop:1 #a78bfa); }"
-            "QPushButton:disabled { background: rgba(71, 85, 105, 0.55); color: #94a3b8; }"
+            "QPushButton { background: #C85A32; color: #FFFFFF; border: 1.5px solid #B54D28; "
+            "border-radius: 12px; font-family: 'Jua', 'Pretendard'; font-size: 14.5px; font-weight: 700; }"
+            "QPushButton:hover { background: #DD7048; }"
+            "QPushButton:disabled { background: #E5D7C8; color: #8C7A6B; border-color: #D8C7B5; }"
         )
         self.send_btn.clicked.connect(self._submit)
         input_row.addWidget(self.send_btn)
@@ -809,15 +787,15 @@ class FloatingChatWindow(QWidget):
         self._stack.setCurrentIndex(0 if is_gem else 1)
 
         active_css = (
-            "QPushButton { background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #4f46e5,stop:1 #0ea5e9); "
-            "color: #ffffff; border: 1px solid rgba(186, 230, 253, 0.55); border-radius: 10px; "
-            "font-size: 12px; font-weight: 700; padding: 3px 11px; }"
+            "QPushButton { background: #C85A32; color: #FFFFFF; "
+            "border: 1.5px solid #B54D28; border-radius: 11px; "
+            "font-family: 'Jua', 'Pretendard'; font-size: 13.5px; font-weight: 700; padding: 3px 12px; }"
         )
         idle_css = (
-            "QPushButton { background: rgba(30, 41, 59, 0.72); color: #cbd5e1; "
-            "border: 1px solid rgba(148, 163, 184, 0.25); border-radius: 10px; "
-            "font-size: 12px; font-weight: 600; padding: 3px 11px; }"
-            "QPushButton:hover { background: rgba(51, 65, 85, 0.90); color: #ffffff; }"
+            "QPushButton { background: #FFFFFF; color: #5C4B42; "
+            "border: 1.5px solid #E2D5C8; border-radius: 11px; "
+            "font-family: 'Jua', 'Pretendard'; font-size: 13.5px; font-weight: 600; padding: 3px 12px; }"
+            "QPushButton:hover { background: #FFF5EE; color: #C85A32; border-color: #C85A32; }"
         )
         self._tab_gemini_btn.setChecked(is_gem)
         self._tab_local_btn.setChecked(not is_gem)
@@ -830,9 +808,25 @@ class FloatingChatWindow(QWidget):
             self.input_edit.setFocus()
 
     def ensure_gemini_loaded(self) -> None:
-        if not WEBENGINE_CHAT_AVAILABLE or self._gemini_view is None:
+        if not WEBENGINE_CHAT_AVAILABLE:
             return
-        if not self._gemini_loaded:
+        if self._gemini_view is None and hasattr(self, "_gemini_wc_lay"):
+            self._gemini_profile = get_shared_gemini_profile(self._data_dir, QApplication.instance())
+            view = QWebEngineView(self._web_container)
+            page_obj = _GeminiWebPage(
+                self._gemini_profile,
+                popup_factory=self._create_oauth_popup,
+                parent=view,
+            )
+            view.setPage(page_obj)
+            view.setZoomFactor(0.95)
+            view.loadStarted.connect(self._on_web_load_started)
+            view.loadFinished.connect(self._on_web_load_finished)
+            view.urlChanged.connect(self._on_web_url_changed)
+            self._gemini_view = view
+            self._gemini_page = page_obj
+            self._gemini_wc_lay.addWidget(view, 1)
+        if self._gemini_view is not None and not self._gemini_loaded:
             self._gemini_loaded = True
             self.load_gemini_url(GEMINI_APP_URL)
 
@@ -1000,13 +994,17 @@ class FloatingChatWindow(QWidget):
                 turn.get("role", "pet"),
                 turn.get("text", ""),
                 turn.get("ts", ""),
+                scroll_now=False,
             )
         if not self.history_mgr.turns:
             self._append_bubble_widget(
                 "pet",
-                "안녕! 나는 뽕뽕이 로컬 AI 비서야. '✨ Gemini 웹' 탭에서는 Google Gemini와 직접 대화할 수 있어요!",
+                "안녕! 크래프톤 Raon AI와 연결된 미니펫 비서야! 무엇이든 물어보거나 액션을 시켜보세요! ✨",
                 datetime.now().strftime("%H:%M"),
+                scroll_now=False,
             )
+        sb = self.history_area.verticalScrollBar()
+        sb.setValue(sb.maximum())
 
     def _clear_history(self) -> None:
         self.history_mgr.clear()
@@ -1021,12 +1019,13 @@ class FloatingChatWindow(QWidget):
             datetime.now().strftime("%H:%M"),
         )
 
-    def _append_bubble_widget(self, role: str, text: str, ts: str = "") -> None:
+    def _append_bubble_widget(self, role: str, text: str, ts: str = "", scroll_now: bool = True) -> None:
         w = ChatBubbleWidget(role, text, ts, self.history_container)
         self.history_layout.insertWidget(max(0, self.history_layout.count() - 1), w)
-        QApplication.processEvents()
-        sb = self.history_area.verticalScrollBar()
-        sb.setValue(sb.maximum())
+        if scroll_now:
+            QApplication.processEvents()
+            sb = self.history_area.verticalScrollBar()
+            sb.setValue(sb.maximum())
 
     def add_message(self, role: str, text: str, tag: str = "") -> None:
         ts = datetime.now().strftime("%H:%M")
@@ -1092,8 +1091,8 @@ class FloatingChatWindow(QWidget):
         rect = self.rect().adjusted(2, 2, -2, -2)
         path = QPainterPath()
         path.addRoundedRect(float(rect.x()), float(rect.y()), float(rect.width()), float(rect.height()), 18.0, 18.0)
-        p.fillPath(path, QColor(15, 23, 42, 236))
-        p.setPen(QPen(QColor(148, 163, 184, 72), 1.4))
+        p.fillPath(path, QColor(251, 248, 244, 248))
+        p.setPen(QPen(QColor("#DECBB6"), 1.6))
         p.drawPath(path)
         p.end()
 

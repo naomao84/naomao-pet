@@ -13,6 +13,34 @@
  * 3. TTK-Balanced Combat Math, 4 Tactical Roles, Every-5-Wave Bosses, 3D Turrets, Chronicles & Tactical HUD (`[Q/W/E/1~4]`).
  */
 
+import {
+  SECRET_OFFICE_ENEMY_ROSTER,
+  MAZE_CORRIDOR_WAYPOINTS,
+  DEFAULT_DESKTOP_ICON_BARRICADES,
+  pickSecretOfficeEnemySpec,
+  pickWaveBossOfficeSpec,
+  getOfficeEnemyNameplateTexture,
+  buildSecretOfficeEnemy3D,
+  updateSecretOfficeEnemyAnimation,
+  buildDesktopIconBarricade3D,
+} from './office_defense_enemies.js';
+import {
+  OFFICE_TOWER_SPECS,
+  OFFICE_TOWER_KEYS,
+  TOWER_EVOLUTION_DIFFICULTY,
+  normalizeTowerTypeKey,
+  registerOfficeTowerSpec,
+  getMaxTowerSlotsForLevel,
+  getTowerStageSpec,
+  getTowerEvolutionChanceInfo,
+  buildOfficeTower3D,
+  updateOfficeTowerAnimation,
+  buildOfficeTowerProjectile3D,
+  computeTacticalWallLinks,
+  rebuildTacticalPathAndWallVisuals,
+  updateTacticalPathAndWallVisuals,
+} from './office_defense_towers.js';
+
 export function createWorldRPGDefenseSubsystem(ctx) {
   const {
     THREE,
@@ -60,20 +88,24 @@ export function createWorldRPGDefenseSubsystem(ctx) {
     weaponEnhance: 0,
     weaponTier: 1,
     petLevel: 1,
+    petCombatXp: 0,
+    maxTowerSlots: 1,
     turrets: {
       barricade: 1,
       ballista: 1,
       cannon: 0,
       frost: 0,
       arc: 0,
-      sniper: 0,
     },
     towerPads: {
-      pad_0: { type: 'ballista', level: 1 },
+      pad_0: { type: null, level: 0 },
       pad_1: { type: null, level: 0 },
       pad_2: { type: null, level: 0 },
       pad_3: { type: null, level: 0 },
       pad_4: { type: null, level: 0 },
+      pad_5: { type: null, level: 0 },
+      pad_6: { type: null, level: 0 },
+      pad_7: { type: null, level: 0 },
     },
     typingStats: {
       level: 1,
@@ -172,61 +204,61 @@ export function createWorldRPGDefenseSubsystem(ctx) {
     },
   };
 
-  // Stage-Bracket Soft-Vinyl Monster Species (Balanced TTK HP & Armor)
+  // Stage-Bracket Secret Office Defense Enemies (Balanced TTK HP & Armor)
   const STAGE_BRACKET_SPECS = [
     {
       bracket: 0,
       stageRange: '1~10단계',
-      speciesKey: 'mochi_fox',
-      speciesTitle: '모찌 여우 도적단',
-      bodyHex: 0xff9ebb,
-      bellyHex: 0xfff1f5,
-      sssHex: 0xff5e94,
-      rimHex: 0xfde047,
+      speciesKey: 'office_paperwork',
+      speciesTitle: '야근 서류·메신저 군단',
+      bodyHex: 0xffb703,
+      bellyHex: 0xfefce8,
+      sssHex: 0xf97316,
+      rimHex: 0x38bdf8,
       eyeHex: 0x1e1024,
       baseHp: 115,
       baseArmor: 2,
       baseAtk: 9,
       baseSpeed: 1.38,
-      loot: { name: '모찌 여우의 별빛 털뭉치', icon: '🧶', tier: 'Common' },
+      loot: { name: '미결재 서류 뭉치', icon: '📑', tier: 'Common' },
     },
     {
       bracket: 1,
       stageRange: '11~20단계',
-      speciesKey: 'clockwork_bot',
-      speciesTitle: '태엽 기갑 골렘단',
-      bodyHex: 0x7dd3fc,
-      bellyHex: 0xf0f9ff,
-      sssHex: 0x38bdf8,
-      rimHex: 0xa5f3fc,
+      speciesKey: 'office_managers',
+      speciesTitle: '팀장·부장 반려 압박단',
+      bodyHex: 0xd6c1a3,
+      bellyHex: 0xf8fafc,
+      sssHex: 0xf59e0b,
+      rimHex: 0xfbbf24,
       eyeHex: 0x22d3ee,
       baseHp: 460,
       baseArmor: 7,
       baseAtk: 18,
       baseSpeed: 1.46,
-      loot: { name: '고대 태엽 에테르 기어', icon: '⚙️', tier: 'Rare' },
+      loot: { name: '부장님의 HOLD ON 도장', icon: '🧱', tier: 'Rare' },
     },
     {
       bracket: 2,
       stageRange: '21~30단계',
-      speciesKey: 'plush_knight',
-      speciesTitle: '황혼 다크나이트단',
-      bodyHex: 0xc084fc,
+      speciesKey: 'office_revisions',
+      speciesTitle: '무한수정·화상회의 드론단',
+      bodyHex: 0x38bdf8,
       bellyHex: 0xf5f3ff,
-      sssHex: 0xa855f7,
-      rimHex: 0xf472b6,
+      sssHex: 0x0284c7,
+      rimHex: 0xf43f5e,
       eyeHex: 0xfacc15,
       baseHp: 1850,
       baseArmor: 14,
       baseAtk: 30,
       baseSpeed: 1.54,
-      loot: { name: '친위대 룬 마력 훈장', icon: '🛡️', tier: 'Epic' },
+      loot: { name: '진짜최종_최종v2 수정펜', icon: '✏️', tier: 'Epic' },
     },
     {
       bracket: 3,
       stageRange: '31단계+',
-      speciesKey: 'star_overlord',
-      speciesTitle: '심연 드래곤 마왕군',
+      speciesKey: 'office_executives',
+      speciesTitle: '상무·대표님 ASAP 친위대',
       bodyHex: 0xfb7185,
       bellyHex: 0xfff1f2,
       sssHex: 0xf43f5e,
@@ -236,7 +268,7 @@ export function createWorldRPGDefenseSubsystem(ctx) {
       baseArmor: 24,
       baseAtk: 46,
       baseSpeed: 1.62,
-      loot: { name: '초월자의 황금 코어 왕관', icon: '👑', tier: 'Legendary' },
+      loot: { name: '대표님의 황금 ASAP 의사봉', icon: '🔨', tier: 'Legendary' },
     },
   ];
 
@@ -318,55 +350,55 @@ export function createWorldRPGDefenseSubsystem(ctx) {
   // Wave Story Chronicles across 4 Worldviews
   const WAVE_STORY_CHRONICLES = {
     fantasy: {
-      worldTitle: '🏰 판타지 왕국: 별빛 성소 수호기',
+      worldTitle: '🏢 사무실 몰래 랜덤 디펜스: 칼퇴 성소 수호기',
       intro: {
-        badge: 'CHAPTER I · 성소 방어전',
-        speaker: '🧙‍♂️ 대현자 루멘',
-        title: '균열에서 쏟아져 나온 침략 군단!',
-        line: '“뽕뽕이여! 왼쪽 아래 별빛 성소를 사수하라! 사방에서 몰려오는 적들을 막아내야 한다!”',
+        badge: 'SECRET OFFICE RANDOM DEFENSE',
+        speaker: '🦄 칼퇴 수호자 뽕뽕이',
+        title: '퇴근을 방해하는 10인의 오피스 적들 출현!',
+        line: '“바탕화면 폴더·문서 방어막 미로를 따라 몰려온다! 길 주변 빈 땅을 클릭해 [🎲 랜덤 타워]를 소환하고 같은 타워 2개를 [✨ 합성]해 막아내자!”',
         accent: '#38bdf8',
       },
       waveMilestones: {
-        1: { title: 'Stage 1 · 여우 정찰대 습격', line: '모찌 여우 돌격병과 방패병이 성소를 향해 돌진합니다!' },
-        2: { title: 'Stage 2 · 강철 방패 전열', line: '⚠️ 전면 방패를 든 [중갑 방패병]을 집중 공격해 방패를 부수세요!' },
-        3: { title: 'Stage 3 · 원거리 비전 포격', line: '⚠️ 후방에서 보라색 마법탄을 쏘는 [마도사]를 먼저 끊어내세요!' },
-        4: { title: 'Stage 4 · 치유 주술사 합류', line: '⚠️ 주변 적을 치유하는 [주술사]가 나타났습니다! [E] 오버드라이브로 돌파하세요!' },
-        5: { title: 'Stage 5 · 군단장 보스 강림!', line: '🔥 붉은 경고 장판(Red AoE)은 회피하거나 마우스 클릭으로 차단하세요!' },
+        1: { title: 'Stage 1 · 산더미 서류 & 메신저 폭탄 러시!', line: '📁 폴더·문서 미로 길 주변 빈 땅을 클릭하거나 [🎲 랜덤소환]으로 방어탑을 세우세요!' },
+        2: { title: 'Stage 2 · 부장님 HOLD ON & 무한 수정 등장!', line: '⚠️ 같은 종류·등급 타워 2개를 [✨ 합성]하면 상위 등급(★2~★4) 랜덤 타워로 진화합니다!' },
+        3: { title: 'Stage 3 · 야근 시계(11:55) & 화상 회의 드론!', line: '⚠️ 원거리 공격을 퍼붓는 야근 시계와 음소거 해제 드론을 저격/번개 타워로 요격하세요!' },
+        4: { title: 'Stage 4 · 상무님 KPI 차트 & 월요병 슬라임!', line: '⚠️ 아이스 아메리카노 슬라임과 상무님의 회복 오라를 [Q] 유성우와 [E] 거대화로 돌파하세요!' },
+        5: { title: 'Stage 5 · 대표님 (The CEO - FINAL BOSS) 강림!', line: '🔥 “오늘까지 ASAP!” 대표님의 붉은 회의 장판은 마우스 클릭 2타로 차단하세요!' },
       },
       bosses: [
         {
           bracket: 0,
-          name: '구미호 대군주 폭시온',
-          title: '🦊 별빛 숲의 폭군',
-          introLine: '“폭신폭신한 성소 코어군! 내 아홉 꼬리의 간식으로 삼아주마!”',
-          phase2Line: '“크아악! 감히 내 털을 그을려?! 붉은 여우불 유성 장판을 받아라!!”',
+          name: '대표님 (The CEO - FINAL BOSS)',
+          title: '👑 황금 ASAP 의사봉의 지배자',
+          introLine: '“퇴근이라고? 주말에 잠깐 볼까? 이 기획안 오늘까지 ASAP으로 다시 가져와!!”',
+          phase2Line: '“감히 내 ASAP 결재를 미뤄?! 전사 긴급 회의 장판 강제 소집!!”',
         },
         {
           bracket: 1,
-          name: '태엽 거신 크로노스-IX',
-          title: '⚙️ 고대 유적 파수꾼',
-          introLine: '“삐빅— 성소 마력원 탐지 완료. 전면 장갑 전개 및 소각 프로토콜 가동!”',
-          phase2Line: '“경고: 동력 50% 이하! 과부하 충격파 장판 강제 개방!!”',
+          name: '대표님 & 상무님 합동 감사단',
+          title: '📈 KPI 무한 압박 총괄',
+          introLine: '“실적이 왜 이 모양이야! 전 부서 퇴근 보류(HOLD ON) 및 야근 시계 가동!”',
+          phase2Line: '“경고: 퇴근 게이지 위험! 황금 ASAP 메테오 장판 강제 개방!!”',
         },
         {
           bracket: 2,
-          name: '황혼 흑기사 아스모델',
-          title: '🛡️ 몰락한 친위대장',
-          introLine: '“내 룬 방패를 뚫을 수 있을 것 같으냐? 전군, 성소를 짓밟아라!”',
-          phase2Line: '“방패가 금이 가다니…! 황혼의 심판 장판으로 끝내주마!”',
+          name: '진짜최종_최최종 대표님',
+          title: '✏️ 무한 반려 & 수정의 제왕',
+          introLine: '“내 반려 클립보드와 수정테이프를 뚫고 퇴근할 수 있을 것 같으냐?”',
+          phase2Line: '“최종_진짜최종_v99로 전면 재작성하라!!”',
         },
         {
           bracket: 3,
-          name: '심연 마왕 아스트라',
-          title: '👑 차원 균열의 지배자',
-          introLine: '“데스크톱의 수호자여, 영원한 밤의 장막 앞에 무릎 꿇어라!”',
-          phase2Line: '“감히 마왕의 피를 보게 하다니! 차원 붕괴 메테오를 견뎌보아라!”',
+          name: '초월자 대표님 (The CEO - APEX)',
+          title: '👑 월요병과 야근의 절대군주',
+          introLine: '“데스크톱의 칼퇴 수호자여, 99+ 메신저 폭탄 앞에 무릎 꿇어라!”',
+          phase2Line: '“감히 정시 퇴근을 꿈꾸다니! 전사 비상 소집 장판을 견뎌보아라!”',
         },
       ],
       victory: {
-        speaker: '🦄 수호기사 뽕뽕이',
-        title: '✨ 성소 방어 대승리!',
-        line: '“별빛 성소를 지켜냈어! 전리품 코어와 골드로 무기와 포탑을 강화하자!”',
+        speaker: '🦄 칼퇴 수호기사 뽕뽕이',
+        title: '✨ 사무실 몰래 디펜스 & 칼퇴근 대승리!',
+        line: '“대표님과 10인의 야근 군단을 모두 물리쳤어! 보너스 골드로 무기와 타워를 강화하자!”',
       },
     },
     cyberpunk: {
@@ -702,96 +734,29 @@ export function createWorldRPGDefenseSubsystem(ctx) {
   padTowersGroup.visible = false;
   worldRoot.add(padTowersGroup);
 
-  const TOWER_DEFS = {
-    ballista: {
-      key: 'ballista',
-      name: '발리스타',
-      icon: '🏹',
-      role: '단일·속사',
-      colorHex: 0xb45309,
-      accentHex: 0xfbbf24,
-      accentCss: '#fbbf24',
-      costs: [90, 140, 220, 320, 450],
-      dmgMult: [1.0, 1.35, 1.75, 2.25, 2.90],
-      rate: [1.15, 1.28, 1.42, 1.58, 1.75],
-      range: 7.8,
-      armorPen: 0.18,
-    },
-    cannon: {
-      key: 'cannon',
-      name: '봄버드 대포',
-      icon: '💣',
-      role: '광역 스플래시',
-      colorHex: 0xc2410c,
-      accentHex: 0xf97316,
-      accentCss: '#fb923c',
-      costs: [130, 190, 280, 400, 560],
-      dmgMult: [1.6, 2.15, 2.80, 3.60, 4.60],
-      rate: [0.48, 0.52, 0.56, 0.62, 0.68],
-      range: 6.5,
-      splashRadius: 2.2,
-      armorPen: 0.35,
-    },
-    frost: {
-      key: 'frost',
-      name: '서리 프리즘',
-      icon: '❄️',
-      role: '감속·치유반감',
-      colorHex: 0x0284c7,
-      accentHex: 0x7dd3fc,
-      accentCss: '#38bdf8',
-      costs: [110, 170, 250, 360, 500],
-      dmgMult: [0.45, 0.60, 0.80, 1.05, 1.35],
-      rate: [0.85, 0.92, 1.00, 1.08, 1.18],
-      range: 5.8,
-      slowSec: 3.0,
-      armorPen: 0.25,
-    },
-    arc: {
-      key: 'arc',
-      name: '번개 파일런',
-      icon: '⚡',
-      role: '연쇄 감전',
-      colorHex: 0x4338ca,
-      accentHex: 0x38bdf8,
-      accentCss: '#818cf8',
-      costs: [150, 220, 320, 450, 620],
-      dmgMult: [0.95, 1.30, 1.70, 2.20, 2.85],
-      rate: [0.78, 0.85, 0.92, 1.00, 1.10],
-      range: 6.8,
-      chains: [3, 4, 4, 5, 6],
-      armorPen: 0.52,
-    },
-    sniper: {
-      key: 'sniper',
-      name: '별빛 스나이퍼',
-      icon: '🎯',
-      role: '초장거리 관통',
-      colorHex: 0x6d28d9,
-      accentHex: 0xfde047,
-      accentCss: '#c084fc',
-      costs: [170, 250, 360, 510, 700],
-      dmgMult: [2.8, 3.8, 5.0, 6.5, 8.4],
-      rate: [0.32, 0.36, 0.40, 0.44, 0.48],
-      range: 13.5,
-      armorPen: 0.65,
-    },
-  };
+  const TOWER_DEFS = OFFICE_TOWER_SPECS;
+  function getTowerDef(typeKey) {
+    const k = normalizeTowerTypeKey(typeKey);
+    return k ? TOWER_DEFS[k] : null;
+  }
 
   const PAD_SLOT_SPECS = [
-    { id: 'pad_0', nx: 0.165, ny: 0.28, label: '서쪽 요충지' },
-    { id: 'pad_1', nx: 0.255, ny: 0.42, label: '북서 성벽' },
-    { id: 'pad_2', nx: 0.425, ny: 0.32, label: '중앙 교차로' },
-    { id: 'pad_3', nx: 0.595, ny: 0.36, label: '동쪽 초소' },
-    { id: 'pad_4', nx: 0.355, ny: 0.56, label: '고지대 전망' },
+    { id: 'pad_0', nx: 0.13, ny: 0.70, plotCost: 15, label: '서북쪽 성문 부지', slotIndex: 0 },
+    { id: 'pad_1', nx: 0.31, ny: 0.75, plotCost: 20, label: '성벽 앞 초소 부지', slotIndex: 1 },
+    { id: 'pad_2', nx: 0.19, ny: 0.50, plotCost: 20, label: '절벽 위 감시 부지', slotIndex: 2 },
+    { id: 'pad_3', nx: 0.41, ny: 0.57, plotCost: 25, label: '중앙 성벽 요충지', slotIndex: 3 },
+    { id: 'pad_4', nx: 0.35, ny: 0.31, plotCost: 25, label: '남서쪽 곡선 부지', slotIndex: 4 },
+    { id: 'pad_5', nx: 0.55, ny: 0.45, plotCost: 30, label: '왕성 앞 왼편 부지', slotIndex: 5 },
+    { id: 'pad_6', nx: 0.65, ny: 0.40, plotCost: 30, label: '왕성 수비 초소', slotIndex: 6 },
+    { id: 'pad_7', nx: 0.89, ny: 0.37, plotCost: 35, label: '왕성 오른편 부지', slotIndex: 7 },
   ];
 
-  // Tactical Chokepoint Lane Waypoint Chains (normalized desktop world coords routing spawns past build pads!)
+  // S-Curve Desktop Icon Maze Corridor Waypoint Chains (routing all spawns between the 3D Desktop Icon/Folder/Document Baffle Walls!)
   const LANE_WAYPOINTS = [
-    [ { nx: 0.38, ny: 0.60 }, { nx: 0.25, ny: 0.40 }, { nx: 0.14, ny: 0.20 } ], // Zone 0: North -> pad_4 -> pad_1 -> pad_0 -> Base
-    [ { nx: 0.62, ny: 0.46 }, { nx: 0.42, ny: 0.34 }, { nx: 0.17, ny: 0.22 } ], // Zone 1: North-East -> pad_3 -> pad_2 -> pad_0 -> Base
-    [ { nx: 0.62, ny: 0.34 }, { nx: 0.40, ny: 0.28 }, { nx: 0.16, ny: 0.19 } ], // Zone 2: East -> pad_3 -> pad_2 -> pad_0 -> Base
-    [ { nx: 0.52, ny: 0.24 }, { nx: 0.32, ny: 0.22 }, { nx: 0.15, ny: 0.16 } ], // Zone 3: South-East -> pad_2/0 -> Base
+    MAZE_CORRIDOR_WAYPOINTS,
+    MAZE_CORRIDOR_WAYPOINTS,
+    MAZE_CORRIDOR_WAYPOINTS,
+    MAZE_CORRIDOR_WAYPOINTS,
   ];
 
   // Story Banner & AAA 3D Defense Tactical Command Dock (DOM)
@@ -808,7 +773,7 @@ export function createWorldRPGDefenseSubsystem(ctx) {
       styleEl.textContent = `
         #defense-story-banner {
           position: fixed;
-          top: 16px;
+          top: 66px;
           left: 50%;
           transform: translateX(-50%) translateZ(0);
           width: max-content;
@@ -830,6 +795,62 @@ export function createWorldRPGDefenseSubsystem(ctx) {
             inset 0 -1px 2px rgba(2, 6, 23, 0.55);
           opacity: 0;
           transition: opacity 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+        #kingshot-top-coin-pill {
+          position: fixed;
+          top: 18px;
+          right: 24px;
+          display: none;
+          align-items: center;
+          gap: 10px;
+          padding: 6px 12px 6px 20px;
+          border-radius: 999px;
+          background: linear-gradient(180deg, rgba(46, 52, 64, 0.94), rgba(28, 33, 42, 0.96));
+          border: 3px solid #f8fafc;
+          box-shadow: 0 6px 18px rgba(0, 0, 0, 0.38), inset 0 2px 0 rgba(255, 255, 255, 0.18);
+          color: #ffffff;
+          font-family: "Pretendard", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+          font-size: 25px;
+          font-weight: 900;
+          letter-spacing: -0.4px;
+          text-shadow: 0 2px 4px rgba(0, 0, 0, 0.65);
+          z-index: 10005;
+          pointer-events: auto;
+          user-select: none;
+          transition: transform 0.14s ease;
+        }
+        #kingshot-wave-header {
+          position: fixed;
+          top: 16px;
+          left: 50%;
+          transform: translateX(-50%);
+          display: none;
+          align-items: center;
+          gap: 12px;
+          padding: 7px 18px;
+          border-radius: 999px;
+          background: linear-gradient(180deg, #2596f3 0%, #1474d4 100%);
+          border: 2.5px solid rgba(255, 255, 255, 0.85);
+          box-shadow: 0 6px 20px rgba(14, 116, 214, 0.42), inset 0 2px 0 rgba(255, 255, 255, 0.35);
+          color: #ffffff;
+          font-family: "Pretendard", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+          font-size: 16px;
+          font-weight: 900;
+          letter-spacing: -0.2px;
+          text-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+          z-index: 10004;
+          pointer-events: auto;
+          user-select: none;
+        }
+        #ks-bg-toggle-btn {
+          padding: 3px 9px;
+          border-radius: 999px;
+          border: 1.5px solid rgba(255, 255, 255, 0.65);
+          background: rgba(15, 23, 42, 0.32);
+          color: #f8fafc;
+          font-size: 11px;
+          font-weight: 800;
+          cursor: pointer;
         }
         #defense-tactical-hud {
           position: fixed;
@@ -1218,6 +1239,38 @@ export function createWorldRPGDefenseSubsystem(ctx) {
       document.body.appendChild(toast);
     }
 
+    if (!document.getElementById('kingshot-top-coin-pill')) {
+      const coinPill = document.createElement('div');
+      coinPill.id = 'kingshot-top-coin-pill';
+      coinPill.innerHTML = `<span id="ks-coin-val">0</span>`
+        + `<svg width="30" height="30" viewBox="0 0 36 36" fill="none">`
+        + `<circle cx="18" cy="18" r="16" fill="#fbbf24" stroke="#92400e" stroke-width="2.5"/>`
+        + `<circle cx="18" cy="18" r="12" fill="#f59e0b" stroke="#fef08a" stroke-width="1.6"/>`
+        + `<path d="M12 22L13.5 14.5L18 17.5L22.5 14.5L24 22H12Z" fill="#fef08a" stroke="#b45309" stroke-width="1.2" stroke-linejoin="round"/>`
+        + `</svg>`;
+      coinPill.addEventListener('pointerdown', (e) => { e.stopPropagation(); });
+      document.body.appendChild(coinPill);
+    }
+
+    if (!document.getElementById('kingshot-wave-header')) {
+      const hdr = document.createElement('div');
+      hdr.id = 'kingshot-wave-header';
+      hdr.innerHTML = `<span id="ks-wave-title">⚔️ 적군 막기 · WAVE 1</span>`
+        + `<span id="ks-wave-remain" style="font-size:13px;font-weight:800;background:rgba(15,23,42,0.32);padding:2px 10px;border-radius:999px;">적군 0</span>`
+        + `<button id="ks-bg-toggle-btn" title="풀밭 왕국 배경 / 투명 바탕화면 전환">🌿 숲 배경</button>`;
+      hdr.addEventListener('pointerdown', (e) => { e.stopPropagation(); });
+      document.body.appendChild(hdr);
+      const bgBtn = document.getElementById('ks-bg-toggle-btn');
+      if (bgBtn) {
+        bgBtn.onclick = (ev) => {
+          if (ev) ev.stopPropagation();
+          combatState.opaqueTerrain = combatState.opaqueTerrain === false;
+          bgBtn.textContent = combatState.opaqueTerrain ? '🌿 숲 배경' : '🖥️ 바탕화면';
+          rebuildDynamicDesktopPath();
+        };
+      }
+    }
+
     if (!document.getElementById('defense-pad-popover')) {
       const pop = document.createElement('div');
       pop.id = 'defense-pad-popover';
@@ -1241,8 +1294,16 @@ export function createWorldRPGDefenseSubsystem(ctx) {
             <span id="def-hud-wave" style="font-size:11px;font-weight:800;color:#f8fafc;letter-spacing:-0.1px;white-space:nowrap;">STAGE 1</span>
             <span id="def-readiness-pill" style="font-size:10px;font-weight:700;padding:1px 7px;border-radius:99px;background:rgba(34,197,94,0.18);border:1px solid rgba(74,222,128,0.28);color:#86efac;white-space:nowrap;">🟢 우세</span>
           </div>
+          <div style="height:4px;width:100%;border-radius:99px;background:rgba(6,10,20,0.88);overflow:hidden;">
+            <div id="def-wave-prog-fill" style="height:100%;width:0%;border-radius:99px;background:linear-gradient(90deg,#38bdf8,#facc15);transition:width 0.18s ease-out;"></div>
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;white-space:nowrap;">
+            <span id="def-next-boss-pill" style="font-size:9.5px;font-weight:800;color:#fca5a5;white-space:nowrap;">👑 보스 대기</span>
+            <span id="def-synergy-pill" style="font-size:9.5px;font-weight:800;color:#fde047;white-space:nowrap;">⚡ 시너지 대기</span>
+          </div>
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;white-space:nowrap;">
-            <span id="def-typing-pill" style="font-size:10px;font-weight:700;color:#93c5fd;white-space:nowrap;">⌨️ Lv.1</span>
+            <span id="def-typing-pill" style="font-size:10px;font-weight:700;color:#93c5fd;white-space:nowrap;">⭐ Lv.1</span>
+            <span id="def-tower-slots-pill" style="font-size:10px;font-weight:800;color:#c084fc;white-space:nowrap;">🗼 1/1기</span>
             <span id="def-hud-gold" style="font-size:10.5px;font-weight:800;color:#fbbf24;white-space:nowrap;">0 G</span>
           </div>
           <div class="def-bar-row">
@@ -1332,6 +1393,24 @@ export function createWorldRPGDefenseSubsystem(ctx) {
         </div>
         <div class="def-hud-divider"></div>
         <div class="def-hud-section">
+          <button id="tac-btn-gacha" class="def-wep-card is-equipped" style="border-color:rgba(250,204,21,0.55);width:66px;" title="빈자리에 랜덤 타워(LV.1~2) 소환 [R]">
+            <span class="def-keycap" style="color:#fde047;border-color:rgba(250,204,21,0.5);">R</span>
+            <span style="font-size:15px;line-height:1;">🗼</span>
+            <span id="tac-btn-gacha-lbl" class="def-slot-label" style="color:#fef08a;">랜덤 40G</span>
+          </button>
+          <button id="tac-btn-merge" class="def-wep-card" style="border-color:rgba(192,132,252,0.48);width:64px;" title="같은 종류·등급 타워 2개를 상위 등급으로 즉시 합성 [M]">
+            <span class="def-keycap" style="color:#e9d5ff;">M</span>
+            <span style="font-size:15px;line-height:1;">🔼</span>
+            <span id="tac-btn-merge-lbl" class="def-slot-label" style="color:#e9d5ff;">타워합성</span>
+          </button>
+          <button id="tac-btn-folder" class="def-wep-card" style="border-color:rgba(56,189,248,0.42);width:60px;" title="길목에 📁 새 폴더 방어막 추가 설치 (인접 사거리 +18%) [F]">
+            <span class="def-keycap" style="color:#7dd3fc;">F</span>
+            <span style="font-size:15px;line-height:1;">🧱</span>
+            <span class="def-slot-label" style="color:#bae6fd;">폴더 45G</span>
+          </button>
+        </div>
+        <div class="def-hud-divider"></div>
+        <div class="def-hud-section">
           <button id="tac-item-hp" class="def-wep-card" title="생명 회복 물약 사용 [5]">
             <span class="def-keycap">5</span>
             <span style="font-size:15px;line-height:1;">🧪</span>
@@ -1351,16 +1430,33 @@ export function createWorldRPGDefenseSubsystem(ctx) {
       `;
       document.body.appendChild(hud);
 
-      document.getElementById('tac-btn-q').onclick = () => triggerTacticalSkill('Q');
-      document.getElementById('tac-btn-w').onclick = () => triggerTacticalSkill('W');
-      document.getElementById('tac-btn-e').onclick = () => triggerTacticalSkill('E');
-      document.getElementById('tac-wep-fist').onclick = () => setWeaponType('fist');
-      document.getElementById('tac-wep-sword').onclick = () => setWeaponType('sword');
-      document.getElementById('tac-wep-bow').onclick = () => setWeaponType('bow');
-      document.getElementById('tac-wep-gun').onclick = () => setWeaponType('gun');
-      document.getElementById('tac-item-hp').onclick = () => tryUseBattleQuickItem('hp_potion');
-      document.getElementById('tac-item-haste').onclick = () => tryUseBattleQuickItem('haste_elixir');
-      document.getElementById('tac-btn-retreat').onclick = () => retreatFromDefense();
+      const bindHudBtn = (id, fn) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        let lastTs = 0;
+        const handler = (ev) => {
+          if (ev) ev.stopPropagation();
+          const now = Date.now();
+          if (now - lastTs < 180) return;
+          lastTs = now;
+          fn();
+        };
+        el.onpointerdown = handler;
+        el.onclick = handler;
+      };
+      bindHudBtn('tac-btn-q', () => triggerTacticalSkill('Q'));
+      bindHudBtn('tac-btn-w', () => triggerTacticalSkill('W'));
+      bindHudBtn('tac-btn-e', () => triggerTacticalSkill('E'));
+      bindHudBtn('tac-wep-fist', () => setWeaponType('fist'));
+      bindHudBtn('tac-wep-sword', () => setWeaponType('sword'));
+      bindHudBtn('tac-wep-bow', () => setWeaponType('bow'));
+      bindHudBtn('tac-wep-gun', () => setWeaponType('gun'));
+      bindHudBtn('tac-btn-gacha', () => summonRandomTowerAuto());
+      bindHudBtn('tac-btn-merge', () => autoMergeBestMatchingTowers());
+      bindHudBtn('tac-btn-folder', () => deployExtraFolderBarricade());
+      bindHudBtn('tac-item-hp', () => tryUseBattleQuickItem('hp_potion'));
+      bindHudBtn('tac-item-haste', () => tryUseBattleQuickItem('haste_elixir'));
+      bindHudBtn('tac-btn-retreat', () => retreatFromDefense());
       hud.addEventListener('pointerdown', (e) => { e.stopPropagation(); });
     }
   }
@@ -1387,25 +1483,50 @@ export function createWorldRPGDefenseSubsystem(ctx) {
     }, durationMs);
   }
 
+  function computeActiveOfficeSynergy() {
+    const uniqueTypes = new Set();
+    let highGroundBuffedCount = 0;
+    for (let i = 0; i < buildPads.length; i++) {
+      const p = buildPads[i];
+      if (!p || !p.type || (p.level || 0) <= 0) continue;
+      const nt = normalizeTowerTypeKey(p.type);
+      if (nt) uniqueTypes.add(nt);
+      if (p.hasHighGroundBuff) highGroundBuffedCount += 1;
+    }
+    const cnt = uniqueTypes.size;
+    if (cnt >= 4) {
+      return { count: cnt, highGroundCount: highGroundBuffedCount, label: '🚌4종 칼퇴완전체 (공+35%·속+25%)', dmgMult: 1.35, spdMult: 1.25, goldBonus: 4 };
+    }
+    if (cnt === 3) {
+      return { count: cnt, highGroundCount: highGroundBuffedCount, label: '📩3종 반려폭격 (공+22%·속+18%)', dmgMult: 1.22, spdMult: 1.18, goldBonus: 2 };
+    }
+    if (cnt === 2) {
+      return { count: cnt, highGroundCount: highGroundBuffedCount, label: '☕2종 카페인각성 (공+5%·속+15%)', dmgMult: 1.05, spdMult: 1.15, goldBonus: 1 };
+    }
+    return { count: cnt, highGroundCount: highGroundBuffedCount, label: '⚡ 시너지 대기 (2종+)', dmgMult: 1.0, spdMult: 1.0, goldBonus: 0 };
+  }
+
   function triggerChronicleStoryBanner(eventKind, waveNum = 1, bossObj = null) {
     const ch = WAVE_STORY_CHRONICLES[rpgState.worldview] || WAVE_STORY_CHRONICLES.fantasy;
-    const { spec } = getStageBracketInfo(waveNum);
+    const waveBoss = (bossObj && bossObj.officeSpec) ? bossObj.officeSpec : pickWaveBossOfficeSpec(waveNum);
     if (eventKind === 'intro') {
-      const m = (ch.waveMilestones && ch.waveMilestones[waveNum]) || null;
-      const title = m ? m.title : ch.intro.title;
-      const line = m ? m.line : ch.intro.line;
-      showDefenseStoryBanner(`${ch.worldTitle} | ${ch.intro.badge}`, title, line, ch.intro.accent, 4500);
+      const title = waveBoss ? `STAGE ${waveNum} · ${waveBoss.waveTitleKr || waveBoss.nameKr}` : ch.intro.title;
+      const line = waveBoss ? (waveBoss.waveBriefKr || ch.intro.line) : ch.intro.line;
+      const accent = (waveBoss && waveBoss.accentCss) || ch.intro.accent;
+      showDefenseStoryBanner(`${ch.worldTitle} | ${ch.intro.badge}`, title, line, accent, 4600);
     } else if (eventKind === 'boss_intro') {
-      const bStory = (ch.bosses || []).find((b) => b.bracket === spec.bracket) || (ch.bosses && ch.bosses[0]);
-      if (bStory) {
-        showDefenseStoryBanner(`👑 BOSS · ${bStory.title}`, `${bStory.name} 출현!`, bStory.introLine, '#f43f5e', 4800);
-      }
+      const bName = waveBoss ? `👑 BOSS [${waveBoss.num}] ${waveBoss.nameKr} (${waveBoss.nameEn})` : (bossObj?.name || '보스 출현!');
+      const bLine = waveBoss ? (waveBoss.bossIntroLine || waveBoss.callout) : '결전을 준비하세요!';
+      showDefenseStoryBanner(`🚨 BOSS WAVE ${waveNum} 결전`, bName, bLine, '#f43f5e', 4800);
     } else if (eventKind === 'boss_phase2') {
-      const bStory = (ch.bosses || []).find((b) => b.bracket === spec.bracket) || (ch.bosses && ch.bosses[0]);
-      const p2 = bStory ? bStory.phase2Line : '“전력 개방! 붉은 경고 장판을 피하라!!”';
-      showDefenseStoryBanner('🔥 BOSS PHASE 2 광폭화!', bossObj ? bossObj.name : '군단장 각성', p2, '#ef4444', 4400);
+      const p2 = (bossObj && bossObj.officeSpec && bossObj.officeSpec.bossPhase2Line)
+        || (waveBoss && waveBoss.bossPhase2Line)
+        || '“전력 개방! 붉은 경고 장판을 클릭해 차단하라!!”';
+      showDefenseStoryBanner('🔥 BOSS PHASE 2 광폭화!', bossObj ? bossObj.name : (waveBoss?.nameKr || '보스 각성'), p2, '#ef4444', 4400);
     } else if (eventKind === 'victory') {
-      showDefenseStoryBanner(`✨ ${ch.victory.speaker}`, ch.victory.title, ch.victory.line, '#4ade80', 4200);
+      const vTitle = waveBoss ? `✨ STAGE ${waveNum} · [${waveBoss.num}] ${waveBoss.nameKr} 격파!` : ch.victory.title;
+      const vLine = (waveBoss && waveBoss.victoryLine) || ch.victory.line;
+      showDefenseStoryBanner(`✨ ${ch.victory.speaker}`, vTitle, vLine, '#4ade80', 4400);
     }
   }
 
@@ -1421,6 +1542,10 @@ export function createWorldRPGDefenseSubsystem(ctx) {
 
   function updateTacticalHudVisibility(visible) {
     const hud = typeof document !== 'undefined' ? document.getElementById('defense-tactical-hud') : null;
+    const coinPill = typeof document !== 'undefined' ? document.getElementById('kingshot-top-coin-pill') : null;
+    const waveHdr = typeof document !== 'undefined' ? document.getElementById('kingshot-wave-header') : null;
+    if (coinPill) coinPill.style.display = visible ? 'flex' : 'none';
+    if (waveHdr) waveHdr.style.display = visible ? 'flex' : 'none';
     if (!hud) return;
     if (!visible) {
       if (hud.style.display !== 'none') hud.style.display = 'none';
@@ -1437,11 +1562,27 @@ export function createWorldRPGDefenseSubsystem(ctx) {
       if (activeEnemies[i].dyingTimer < 0) aliveEnemiesCount++;
     }
     const aliveCount = aliveEnemiesCount + (combatState.enemiesToSpawn || 0);
-    const waveStr = combatState.mode === 'WAVE_DEFENSE' ? `STAGE ${combatState.wave} · 적 ${aliveCount}` : `SKIRMISH · 적 ${aliveCount}`;
+    const totalWaveCnt = Math.max(aliveCount, combatState.waveTotalCount || 24);
+    const progPct = combatState.mode === 'WAVE_DEFENSE'
+      ? Math.max(0, Math.min(100, Math.round(((totalWaveCnt - aliveCount) / Math.max(1, totalWaveCnt)) * 100)))
+      : 0;
+    const waveStr = combatState.mode === 'WAVE_DEFENSE'
+      ? `STAGE ${combatState.wave} · ${aliveCount}/${totalWaveCnt}`
+      : `SKIRMISH · 적 ${aliveCount}`;
+    const waveBossSpec = pickWaveBossOfficeSpec(combatState.wave || 1);
+    const bossAlive = activeEnemies.some((en) => en.dyingTimer < 0 && en.isBoss);
+    const nextBossTxt = bossAlive
+      ? `🔥 ${waveBossSpec.nameKr} 교전 중!`
+      : (combatState.bossSpawnedThisWave ? `✅ 보스 격파` : `👑 보스: [${waveBossSpec.num}] ${waveBossSpec.nameKr}`);
+    const synInfo = computeActiveOfficeSynergy();
+    const gachaCostNow = getRandomSummonCost();
     const goldVal = Math.floor(rpgState.gold || 0);
     if (combatState.selectedPadId && goldVal !== lastPopoverGold) {
-      lastPopoverGold = goldVal;
-      openBuildPadPopover(combatState.selectedPadId);
+      const popEl = typeof document !== 'undefined' ? document.getElementById('defense-pad-popover') : null;
+      if (!popEl || !popEl.matches(':hover')) {
+        lastPopoverGold = goldVal;
+        openBuildPadPopover(combatState.selectedPadId);
+      }
     }
     const hMax = Math.max(1, combatState.heroMaxHp || 1);
     const hCur = Math.max(0, Math.round(combatState.heroHp));
@@ -1458,17 +1599,49 @@ export function createWorldRPGDefenseSubsystem(ctx) {
     const rdy = computeDefenseReadiness();
     const tInfo = getTypingLevelInfo();
     const tLv = tInfo.level;
+    const maxSlots = typeof getMaxTowerSlots === 'function' ? getMaxTowerSlots() : getMaxTowerSlotsForLevel(tLv);
+    const activeTowerCnt = typeof getActiveTowerCount === 'function' ? getActiveTowerCount() : 0;
     const hpPotCnt = Math.max(0, parseInt((rpgState.consumables && rpgState.consumables.hp_potion) || 0, 10));
     const hsPotCnt = Math.max(0, parseInt((rpgState.consumables && rpgState.consumables.haste_elixir) || 0, 10));
-    const snap = `${waveStr}|${goldVal}|${hCur}/${hMax}|${pCur}/${pMax}|${bCur}/${bMax}|${cdQ}|${cdW}|${cdE}|${rpgState.equippedWeapon}|${(rpgState.unlockedWeapons || []).join(',')}|${hpPotCnt}|${hsPotCnt}|${rdy.label}|${tLv}|${tInfo.curLevelProgress}|${tInfo.liveCpm}`;
+    const snap = `${waveStr}|${progPct}|${nextBossTxt}|${synInfo.label}|${gachaCostNow}|${goldVal}|${hCur}/${hMax}|${pCur}/${pMax}|${bCur}/${bMax}|${cdQ}|${cdW}|${cdE}|${rpgState.equippedWeapon}|${(rpgState.unlockedWeapons || []).join(',')}|${hpPotCnt}|${hsPotCnt}|${rdy.label}|${tLv}|${activeTowerCnt}/${maxSlots}|${tInfo.curLevelProgress}|${tInfo.liveCpm}`;
     if (snap === prevHudSnap) return;
     prevHudSnap = snap;
 
     const elWave = document.getElementById('def-hud-wave');
     const elGold = document.getElementById('def-hud-gold');
     if (elWave && elWave.textContent !== waveStr) elWave.textContent = waveStr;
+    const elProg = document.getElementById('def-wave-prog-fill');
+    if (elProg) elProg.style.width = `${progPct}%`;
+    const elNextBoss = document.getElementById('def-next-boss-pill');
+    if (elNextBoss) {
+      elNextBoss.textContent = nextBossTxt;
+      elNextBoss.style.color = bossAlive ? '#fb7185' : '#fca5a5';
+    }
+    const elSyn = document.getElementById('def-synergy-pill');
+    if (elSyn) {
+      elSyn.textContent = synInfo.label;
+      elSyn.style.color = synInfo.count >= 4 ? '#facc15' : (synInfo.count >= 2 ? '#4ade80' : '#94a3b8');
+    }
     const goldTxt = `${goldVal.toLocaleString()} G`;
     if (elGold && elGold.textContent !== goldTxt) elGold.textContent = goldTxt;
+    const ksCoinEl = document.getElementById('ks-coin-val');
+    if (ksCoinEl && ksCoinEl.textContent !== String(goldVal)) {
+      ksCoinEl.textContent = String(goldVal);
+      if (coinPill) {
+        coinPill.style.transform = 'scale(1.08)';
+        setTimeout(() => { if (coinPill) coinPill.style.transform = 'scale(1)'; }, 120);
+      }
+    }
+    const ksWaveTitle = document.getElementById('ks-wave-title');
+    if (ksWaveTitle) {
+      ksWaveTitle.textContent = combatState.mode === 'WAVE_DEFENSE'
+        ? `⚔️ 적군 막기 · WAVE ${combatState.wave}`
+        : `⚔️ 적군 기습 막기`;
+    }
+    const ksWaveRemain = document.getElementById('ks-wave-remain');
+    if (ksWaveRemain) {
+      ksWaveRemain.textContent = `적군 ${aliveCount}/${totalWaveCnt}`;
+    }
 
     const elRdy = document.getElementById('def-readiness-pill');
     if (elRdy) {
@@ -1478,9 +1651,12 @@ export function createWorldRPGDefenseSubsystem(ctx) {
     }
     const elTyp = document.getElementById('def-typing-pill');
     if (elTyp) {
-      const pctTyp = Math.min(99, Math.floor((tInfo.curLevelProgress / Math.max(1, tInfo.curLevelReq)) * 100));
-      const cpmSuffix = tInfo.liveCpm >= 60 ? ` · ⚡${Math.round(tInfo.liveCpm)}타` : '';
-      elTyp.textContent = `⌨️ Lv.${tLv} (${pctTyp}%)${cpmSuffix}`;
+      elTyp.textContent = `⭐ Lv.${tLv}`;
+    }
+    const elSlots = document.getElementById('def-tower-slots-pill');
+    if (elSlots) {
+      elSlots.textContent = `🗼 ${activeTowerCnt}/${maxSlots}기`;
+      elSlots.style.color = activeTowerCnt >= maxSlots ? '#facc15' : '#a7f3d0';
     }
 
     const hBar = document.getElementById('def-hero-hp-bar');
@@ -1537,6 +1713,32 @@ export function createWorldRPGDefenseSubsystem(ctx) {
     if (btnHp) btnHp.style.opacity = hpPotCnt > 0 ? '1' : '0.45';
     const btnHs = document.getElementById('tac-item-haste');
     if (btnHs) btnHs.style.opacity = hsPotCnt > 0 ? '1' : '0.45';
+
+    // Update Random Tower Gacha Cost, Slot Cap & Merge Ready Indicator
+    const gachaCost = getRandomSummonCost();
+    const elGachaLbl = document.getElementById('tac-btn-gacha-lbl');
+    if (elGachaLbl) {
+      elGachaLbl.textContent = activeTowerCnt >= maxSlots ? `Lv.${tLv + 1} 확장` : `랜덤 ${gachaCost}G`;
+    }
+    const btnGacha = document.getElementById('tac-btn-gacha');
+    if (btnGacha) {
+      btnGacha.style.opacity = (goldVal >= gachaCost && activeTowerCnt < maxSlots) ? '1' : '0.48';
+    }
+
+    let hasMergePair = false;
+    for (let i = 0; i < buildPads.length; i++) {
+      if (buildPads[i].type && findMergePartnerForPad(buildPads[i])) {
+        hasMergePair = true;
+        break;
+      }
+    }
+    const btnMerge = document.getElementById('tac-btn-merge');
+    const elMergeLbl = document.getElementById('tac-btn-merge-lbl');
+    if (btnMerge) {
+      btnMerge.classList.toggle('is-equipped', hasMergePair);
+      btnMerge.style.opacity = hasMergePair ? '1' : '0.52';
+    }
+    if (elMergeLbl) elMergeLbl.textContent = hasMergePair ? '✨합성가능' : '타워합성';
   }
 
   function bakeVerticalAndCreviceAO(geo, bottomHex, topHex, midHex = null) {
@@ -1842,215 +2044,80 @@ export function createWorldRPGDefenseSubsystem(ctx) {
     const towerShadow = new THREE.Mesh(SHARED_GEO.shadowDisc, SHARED_MAT.softContactShadow);
     towerShadow.rotation.x = -Math.PI * 0.35;
     towerShadow.position.y = 0.002;
-    towerShadow.scale.setScalar(2.85);
+    towerShadow.scale.setScalar(3.3);
     towerShadow.renderOrder = 1;
     towerShadow.userData.sharedGeo = true;
     towerShadow.userData.sharedMat = true;
     towerVisualWrap.add(towerShadow);
 
-    // 0. Tilted Sanctuary Runic Floor Perimeter Shader (replaces vertical hula-hoop)
-    const sanctFloorMat = new THREE.ShaderMaterial({
-      uniforms: {
-        uTime: { value: 0 },
-        uColor: { value: new THREE.Color(0x38bdf8) },
-        uGold: { value: new THREE.Color(0xfde047) },
-        uOpacity: { value: 0.30 },
-      },
-      vertexShader: `
-        varying vec2 vUv;
-        void main() {
-          vUv = uv;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }
-      `,
-      fragmentShader: `
-        uniform float uTime;
-        uniform vec3 uColor;
-        uniform vec3 uGold;
-        uniform float uOpacity;
-        varying vec2 vUv;
-        void main() {
-          vec2 p = vUv * 2.0 - 1.0;
-          float r = length(p);
-          if (r > 1.0) discard;
-          float ang = atan(p.y, p.x);
-          float outer = smoothstep(0.032, 0.0, abs(r - 0.88));
-          float inner = smoothstep(0.022, 0.0, abs(r - 0.72));
-          float ticks = pow(max(0.0, cos((ang + uTime * 0.25) * 12.0)), 6.0) * smoothstep(0.06, 0.0, abs(r - 0.80));
-          float aura = exp(-abs(r - 0.80) * 8.0) * 0.25;
-          vec3 col = mix(uColor, uGold, ticks * 0.85);
-          float a = clamp(outer * 0.65 + inner * 0.38 + ticks * 0.75 + aura, 0.0, 1.0);
-          gl_FragColor = vec4(col, a * uOpacity);
-        }
-      `,
-      transparent: true,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      toneMapped: false,
-    });
-    towerRangeRingMesh = new THREE.Mesh(new THREE.PlaneGeometry(3.8, 3.8), sanctFloorMat);
-    towerRangeRingMesh.rotation.x = -Math.PI * 0.35;
-    towerRangeRingMesh.position.set(0, 0.02, 0.0);
-    towerRangeRingMesh.renderOrder = 2;
-    towerVisualWrap.add(towerRangeRingMesh);
+    const stoneMat = new THREE.MeshLambertMaterial({ color: 0xd6d3d1 });
+    const stoneDarkMat = new THREE.MeshLambertMaterial({ color: 0x94a3b8 });
+    const timberMat = new THREE.MeshLambertMaterial({ color: 0x78350f });
+    const wallPlasterMat = new THREE.MeshLambertMaterial({ color: 0xf5ebe0 });
+    const royalBlueRoofMat = new THREE.MeshLambertMaterial({ color: 0x1d6bf3 });
+    const blueRoofDarkMat = new THREE.MeshLambertMaterial({ color: 0x1e40af });
+    const goldMat = makeDefenseSatinMetalMat({ color: 0xfacc15, roughness: 0.24, metalness: 0.78, clearcoat: 0.48 });
 
-    // 1. Warm Amiibo Fairytale Materials with Vertex Crevice AO
-    const slateMat = makeDefenseSoftVinylMat({ vertexColors: true, roughness: 0.60, sssColor: 0x94a3b8, rimColor: 0xdbeafe, rimStrength: 0.16 });
-    const stoneMat = makeDefenseSoftVinylMat({ vertexColors: true, roughness: 0.64, sssColor: 0xffe4c4, rimColor: 0xffffff, rimStrength: 0.16 });
-    const roofMat = makeDefenseSoftVinylMat({ vertexColors: true, roughness: 0.50, sssColor: 0xa5b4fc, rimColor: 0xe0f2fe, rimStrength: 0.22 });
-    const goldMat = makeDefenseSatinMetalMat({ color: 0xf4c430, roughness: 0.26, metalness: 0.76, clearcoat: 0.48 });
-    const woodMat = makeDefenseSoftVinylMat({ color: 0x6d4534, roughness: 0.58, sssColor: 0xb47855, rimColor: 0xfef3c7, rimStrength: 0.14 });
+    const basePlinth = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.42, 2.7), stoneDarkMat);
+    basePlinth.position.y = 0.21;
+    towerVisualWrap.add(basePlinth);
 
-    // Sculpted Stepped Beveled Diorama Plinth (28-seg smooth lathe)
-    const plinthPts = [
-      new THREE.Vector2(0.0, 0.0),
-      new THREE.Vector2(1.20, 0.0),
-      new THREE.Vector2(1.22, 0.06),
-      new THREE.Vector2(1.16, 0.15),
-      new THREE.Vector2(1.06, 0.18),
-      new THREE.Vector2(1.06, 0.24),
-      new THREE.Vector2(0.95, 0.32),
-      new THREE.Vector2(0.92, 0.42),
-      new THREE.Vector2(0.0, 0.42),
-    ];
-    const plinthGeo = bakeVerticalAndCreviceAO(new THREE.LatheGeometry(plinthPts, 28), 0x5c6682, 0x8e99b8, 0x7681a0);
-    towerVisualWrap.add(new THREE.Mesh(plinthGeo, slateMat));
+    const fenceBack = new THREE.Mesh(new THREE.BoxGeometry(3.15, 0.56, 0.22), stoneMat);
+    fenceBack.position.set(0, 0.62, -1.24);
+    const fenceL = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.56, 2.4), stoneMat);
+    fenceL.position.set(-1.46, 0.62, -0.04);
+    const fenceR = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.56, 2.4), stoneMat);
+    fenceR.position.set(1.46, 0.62, -0.04);
+    towerVisualWrap.add(fenceBack, fenceL, fenceR);
 
-    const waistCollar = new THREE.Mesh(new THREE.TorusGeometry(0.93, 0.048, 12, 32), goldMat);
-    waistCollar.rotation.x = Math.PI / 2;
-    waistCollar.position.y = 0.42;
-    towerVisualWrap.add(waistCollar);
-
-    // 2. Sculpted Convex Keep Drum + Rounded Parapet Overhang
-    const keepPts = [
-      new THREE.Vector2(0.0, 0.42),
-      new THREE.Vector2(0.75, 0.42),
-      new THREE.Vector2(0.77, 0.56),
-      new THREE.Vector2(0.73, 0.96),
-      new THREE.Vector2(0.67, 1.32),
-      new THREE.Vector2(0.74, 1.40),
-      new THREE.Vector2(0.76, 1.48),
-      new THREE.Vector2(0.0, 1.48),
-    ];
-    const keepGeo = bakeVerticalAndCreviceAO(new THREE.LatheGeometry(keepPts, 24), 0xd4c7b4, 0xf5ede2, 0xe8dfd2);
-    towerVisualWrap.add(new THREE.Mesh(keepGeo, stoneMat));
-
-    const topCollar = new THREE.Mesh(new THREE.TorusGeometry(0.74, 0.036, 10, 28), goldMat);
-    topCollar.rotation.x = Math.PI / 2;
-    topCollar.position.y = 1.44;
-    towerVisualWrap.add(topCollar);
-
-    // 4 Corner Fairytale Watchtowers with Ogive Bell Roofs + Satin-Gold Finials
-    const pillarGeo = bakeVerticalAndCreviceAO(new THREE.CylinderGeometry(0.21, 0.25, 1.12, 18), 0xd2c4b0, 0xf2eadf);
-    const corbelGeo = bakeVerticalAndCreviceAO(new THREE.CylinderGeometry(0.28, 0.22, 0.14, 18), 0x626c88, 0x8a95b3);
-    const bellPts = [
-      new THREE.Vector2(0.0, 0.0),
-      new THREE.Vector2(0.31, 0.0),
-      new THREE.Vector2(0.27, 0.14),
-      new THREE.Vector2(0.16, 0.34),
-      new THREE.Vector2(0.06, 0.48),
-      new THREE.Vector2(0.0, 0.56),
-    ];
-    const bellGeo = bakeVerticalAndCreviceAO(new THREE.LatheGeometry(bellPts, 18), 0x3b40ad, 0x7477f7, 0x5257da);
-    const finialGeo = new THREE.SphereGeometry(0.055, 12, 10);
-
-    for (let i = 0; i < 4; i++) {
-      const ang = (i * Math.PI) / 2 + Math.PI / 4;
-      const px = Math.cos(ang) * 0.64;
-      const pz = Math.sin(ang) * 0.64;
-      const p = new THREE.Mesh(pillarGeo, stoneMat);
-      p.position.set(px, 0.96, pz);
-      const cap = new THREE.Mesh(corbelGeo, slateMat);
-      cap.position.set(px, 1.56, pz);
-      const roof = new THREE.Mesh(bellGeo, roofMat);
-      roof.position.set(px, 1.62, pz);
-      const fin = new THREE.Mesh(finialGeo, goldMat);
-      fin.position.set(px, 2.20, pz);
-      towerVisualWrap.add(p, cap, roof, fin);
+    for (const sx of [-1, 1]) {
+      const gp = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.78, 0.36), stoneMat);
+      gp.position.set(sx * 1.42, 0.64, 1.18);
+      towerVisualWrap.add(gp);
     }
 
-    // 8 Beveled Arch-Topped Merlons around Parapet (Zero sharp boxes)
-    const merlonShape = new THREE.Shape();
-    merlonShape.moveTo(-0.085, 0);
-    merlonShape.lineTo(-0.085, 0.13);
-    merlonShape.absarc(0, 0.13, 0.085, Math.PI, 0, true);
-    merlonShape.lineTo(0.085, 0);
-    merlonShape.closePath();
-    const merlonGeo = bakeVerticalAndCreviceAO(
-      new THREE.ExtrudeGeometry(merlonShape, { depth: 0.10, bevelEnabled: true, bevelThickness: 0.022, bevelSize: 0.018, bevelSegments: 2 }),
-      0x68728e, 0x919cb9
-    );
-    merlonGeo.center();
-    for (let i = 0; i < 8; i++) {
-      const ang = (i * Math.PI) / 4;
-      const merlon = new THREE.Mesh(merlonGeo, slateMat);
-      merlon.position.set(Math.cos(ang) * 0.68, 1.56, Math.sin(ang) * 0.68);
-      merlon.rotation.y = -ang + Math.PI / 2;
-      towerVisualWrap.add(merlon);
+    const hallBody = new THREE.Mesh(new THREE.BoxGeometry(2.15, 1.25, 1.75), wallPlasterMat);
+    hallBody.position.set(0, 1.04, -0.10);
+    const hallTrim = new THREE.Mesh(new THREE.BoxGeometry(2.24, 0.14, 1.84), timberMat);
+    hallTrim.position.set(0, 1.62, -0.10);
+    towerVisualWrap.add(hallBody, hallTrim);
+
+    for (const bx of [-0.75, 0.75]) {
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.18, 1.80), timberMat);
+      beam.position.set(bx, 1.02, -0.10);
+      towerVisualWrap.add(beam);
     }
 
-    // 3. Recessed Espresso Archway Double Door + Brushed-Gold Archivolt + Lantern Glow
-    const doorShape = new THREE.Shape();
-    doorShape.moveTo(-0.20, 0);
-    doorShape.lineTo(-0.20, 0.30);
-    doorShape.absarc(0, 0.30, 0.20, Math.PI, 0, true);
-    doorShape.lineTo(0.20, 0);
-    doorShape.closePath();
-    const doorGeo = new THREE.ExtrudeGeometry(doorShape, { depth: 0.10, bevelEnabled: true, bevelThickness: 0.03, bevelSize: 0.025, bevelSegments: 3 });
-    const doorMesh = new THREE.Mesh(doorGeo, woodMat);
-    doorMesh.position.set(0, 0.42, 0.66);
-    const doorFrame = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.034, 10, 22, Math.PI), goldMat);
-    doorFrame.position.set(0, 0.72, 0.73);
-    towerVisualWrap.add(doorMesh, doorFrame);
+    const mainRoof = new THREE.Mesh(new THREE.ConeGeometry(1.78, 1.22, 4), royalBlueRoofMat);
+    mainRoof.rotation.y = Math.PI * 0.25;
+    mainRoof.position.set(0, 2.24, -0.10);
+    const roofEave = new THREE.Mesh(new THREE.BoxGeometry(2.48, 0.14, 2.08), blueRoofDarkMat);
+    roofEave.position.set(0, 1.72, -0.10);
+    const ridgeGold = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8), goldMat);
+    ridgeGold.position.set(0, 2.86, -0.10);
+    towerVisualWrap.add(mainRoof, roofEave, ridgeGold);
 
-    const lantern = new THREE.Mesh(new THREE.SphereGeometry(0.085, 14, 12), new THREE.MeshBasicMaterial({ color: 0xfef08a, toneMapped: false }));
-    lantern.position.set(0, 0.99, 0.75);
-    towerLanternHalo = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 10), makeAdditiveHaloMat(0xf59e0b, 0.58, 2.2));
-    towerLanternHalo.position.copy(lantern.position);
-    towerVisualWrap.add(lantern, towerLanternHalo);
+    const porchBody = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.76, 0.78), stoneMat);
+    porchBody.position.set(0, 0.80, 0.92);
+    const porchRoof = new THREE.Mesh(new THREE.ConeGeometry(0.88, 0.56, 4), royalBlueRoofMat);
+    porchRoof.rotation.y = Math.PI * 0.25;
+    porchRoof.position.set(0, 1.44, 0.92);
+    const frontDoor = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.58, 0.10), timberMat);
+    frontDoor.position.set(0, 0.72, 1.30);
+    const doorStep = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.20, 0.42), stoneDarkMat);
+    doorStep.position.set(0, 0.34, 1.46);
+    towerVisualWrap.add(porchBody, porchRoof, frontDoor, doorStep);
 
-    // Centered Harmonized Royal Emblem Crest on Facade (uncluttered!)
-    attachGlbPropToNode(towerVisualWrap, ENEMY_GEAR_PROP_URLS.shield_heater, 0.48, [0, 1.24, 0.74], [0, 0, 0], 'citadel_gold');
-    attachGlbPropToNode(towerVisualWrap, ENEMY_GEAR_PROP_URLS.sword, 0.62, [-0.20, 1.26, 0.70], [0, 0, -0.62], 'citadel_gold');
-    attachGlbPropToNode(towerVisualWrap, ENEMY_GEAR_PROP_URLS.sword, 0.62, [0.20, 1.26, 0.70], [0, 0, 0.62], 'citadel_gold');
+    const crestBalcony = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.38, 0.36), goldMat);
+    crestBalcony.position.set(0, 1.88, 0.68);
+    towerVisualWrap.add(crestBalcony);
 
-    // 4. Grand Fairytale Ogive Spire Roof + 3-Layer Volumetric Crystal Core & Dual Astrolabe Rings
-    const roofPoints = [
-      new THREE.Vector2(0.0, 1.46),
-      new THREE.Vector2(0.80, 1.46),
-      new THREE.Vector2(0.82, 1.54),
-      new THREE.Vector2(0.62, 1.80),
-      new THREE.Vector2(0.32, 2.04),
-      new THREE.Vector2(0.12, 2.22),
-      new THREE.Vector2(0.0, 2.30),
-    ];
-    const mainRoofGeo = bakeVerticalAndCreviceAO(new THREE.LatheGeometry(roofPoints, 28), 0x3b40ad, 0x7477f7, 0x5257da);
-    towerVisualWrap.add(new THREE.Mesh(mainRoofGeo, roofMat));
+    towerCrystalMesh = null;
+    towerHaloRing = null;
+    towerOuterRing = null;
+    towerLanternHalo = null;
+    towerRangeRingMesh = null;
 
-    const crownSeat = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.032, 10, 24), goldMat);
-    crownSeat.rotation.x = Math.PI / 2;
-    crownSeat.position.y = 2.24;
-    towerVisualWrap.add(crownSeat);
-
-    const crystalMat = makeDefenseCrystalMat({ color: 0x7dd3fc, emissive: 0x0ea5e9, emissiveIntensity: 0.60, opacity: 0.88 });
-    towerCrystalMesh = new THREE.Group();
-    towerCrystalMesh.position.y = 2.66;
-    const outerCry = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 0), crystalMat);
-    outerCry.scale.set(0.76, 1.42, 0.76);
-    const innerCry = new THREE.Mesh(new THREE.OctahedronGeometry(0.12, 0), new THREE.MeshBasicMaterial({ color: 0xf8fafc, toneMapped: false }));
-    innerCry.scale.set(0.76, 1.42, 0.76);
-    const cryGlow = new THREE.Mesh(new THREE.SphereGeometry(0.46, 16, 14), makeAdditiveHaloMat(0x38bdf8, 0.56, 2.3));
-    towerCrystalMesh.add(outerCry, innerCry, cryGlow);
-    towerVisualWrap.add(towerCrystalMesh);
-
-    towerHaloRing = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.026, 10, 32), goldMat);
-    towerHaloRing.position.y = 2.66;
-    towerOuterRing = new THREE.Mesh(new THREE.TorusGeometry(0.57, 0.018, 8, 32), goldMat);
-    towerOuterRing.position.y = 2.66;
-    towerVisualWrap.add(towerHaloRing, towerOuterRing);
-
-    // Upgraded [W] Fresnel Hex-Ripple Energy Barrier Dome
     const domeMat = new THREE.ShaderMaterial({
       uniforms: {
         uTime: { value: 0 },
@@ -2087,31 +2154,14 @@ export function createWorldRPGDefenseSubsystem(ctx) {
       side: THREE.DoubleSide,
       toneMapped: false,
     });
-    towerShieldDomeMesh = new THREE.Mesh(new THREE.SphereGeometry(1.74, 24, 18), domeMat);
-    towerShieldDomeMesh.position.y = 1.15;
+    towerShieldDomeMesh = new THREE.Mesh(new THREE.SphereGeometry(2.15, 22, 16), domeMat);
+    towerShieldDomeMesh.position.y = 1.25;
     towerShieldDomeMesh.visible = false;
     towerVisualWrap.add(towerShieldDomeMesh);
 
-    // 5. Curved Diorama Oak-and-Stone Barricade Rampart (+1.22, 0, +0.20)
     turretBarricadeGroup = new THREE.Group();
-    turretBarricadeGroup.position.set(1.22, 0.0, 0.20);
-    const postGeo = bakeVerticalAndCreviceAO(new THREE.CapsuleGeometry(0.085, 0.46, 6, 12), 0x5c3c2d, 0x8a5b44);
-    for (let pi = -1; pi <= 1; pi++) {
-      const ang = pi * 0.42;
-      const post = new THREE.Mesh(postGeo, makeDefenseSoftVinylMat({ vertexColors: true, roughness: 0.58, sssColor: 0xc27038 }));
-      post.position.set(Math.cos(ang) * 0.14 - 0.12, 0.31, Math.sin(ang) * 0.72);
-      turretBarricadeGroup.add(post);
-    }
-    const arcRail = new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.065, 10, 20, Math.PI * 0.68), goldMat);
-    arcRail.rotation.x = Math.PI / 2;
-    arcRail.rotation.z = -Math.PI * 0.34;
-    arcRail.position.set(-0.22, 0.36, 0);
-    turretBarricadeGroup.add(arcRail);
-    attachGlbPropToNode(turretBarricadeGroup, ENEMY_GEAR_PROP_URLS.shield_heater, 0.46, [0.14, 0.34, -0.22], [0, Math.PI / 2, 0], 'citadel_gold');
-    attachGlbPropToNode(turretBarricadeGroup, ENEMY_GEAR_PROP_URLS.shield_heater, 0.46, [0.14, 0.34, 0.22], [0, Math.PI / 2, 0], 'citadel_gold');
+    turretBarricadeGroup.visible = false;
     towerVisualWrap.add(turretBarricadeGroup);
-
-    // Legacy auxiliary placeholders (kept hidden in favor of 5 sculpted desktop pad towers)
     turretBallistaGroup = new THREE.Group();
     turretBallistaGroup.visible = false;
     turretFrostGroup = new THREE.Group();
@@ -2119,10 +2169,10 @@ export function createWorldRPGDefenseSubsystem(ctx) {
     turretArcGroup = new THREE.Group();
     turretArcGroup.visible = false;
 
-    // 1-Draw-Call Rounded-Pill Citadel HP Bar
-    towerHpBar = createRoundedPillBarMesh(1.64, 0.21, 0x38bdf8, false);
-    towerHpBar.position.set(0, 3.22, 0.06);
+    towerHpBar = createRoundedPillBarMesh(1.92, 0.24, 0x38bdf8, false);
+    towerHpBar.position.set(0, 3.28, 0.06);
     defenseTowerGroup.add(towerHpBar);
+    towerVisualWrap.rotation.set(0.32, -0.42, 0);
   }
   let defenseTowerBuilt = false;
   function ensureDefenseTowerBuilt() {
@@ -2172,7 +2222,9 @@ export function createWorldRPGDefenseSubsystem(ctx) {
 
   function getTypingLevelInfo() {
     const ts = rpgState.typingStats || {};
-    const level = Math.max(1, Number(ts.level ?? ts.typingLevel ?? rpgState.petLevel ?? 1) || 1);
+    const petLv = Math.max(1, Number(rpgState.petLevel ?? 1) || 1);
+    const tsLv = Math.max(1, Number(ts.level ?? ts.typingLevel ?? 1) || 1);
+    const level = Math.max(petLv, tsLv);
     const curLevelProgress = Math.max(0, Number(ts.curLevelProgress ?? ts.progressInLevel ?? 0) || 0);
     const curLevelReq = Math.max(1, Number(ts.curLevelReq ?? ts.nextLevelReq ?? 10000) || 10000);
     const liveCpm = Number(ts.liveCpm ?? ts.currentCpm ?? 0) || 0;
@@ -2196,13 +2248,65 @@ export function createWorldRPGDefenseSubsystem(ctx) {
     };
   }
 
-  function getEffectiveTowerRange(typeKey, level = 1) {
-    const spec = TOWER_DEFS[typeKey];
-    if (!spec) return 6.5;
-    if (typeKey === 'sniper') {
-      return 11.5 + Math.max(0, Math.min(4, (level || 1) - 1)) * 1.35;
+  function getMaxTowerSlots() {
+    const petLv = Math.max(1, Number(rpgState.petLevel || getTypingLevelInfo().level || 1) || 1);
+    const computed = getMaxTowerSlotsForLevel(petLv);
+    rpgState.maxTowerSlots = computed;
+    return computed;
+  }
+
+  function calcCombatLevelFromXp(xp) {
+    let rem = Math.max(0, Number(xp) || 0);
+    let lv = 1;
+    while (lv < 99) {
+      const req = Math.round(90 * Math.pow(lv, 1.35));
+      if (rem < req) break;
+      rem -= req;
+      lv += 1;
     }
-    return spec.range;
+    return lv;
+  }
+
+  function addInCombatPetXp(xpGain) {
+    const gain = Math.max(0, Math.round(Number(xpGain) || 0));
+    if (gain <= 0) return false;
+    rpgState.petCombatXp = (Number(rpgState.petCombatXp) || 0) + gain;
+    const prevLv = Math.max(1, Number(rpgState.petLevel) || 1);
+    const nextCombatLv = calcCombatLevelFromXp(rpgState.petCombatXp);
+    if (nextCombatLv > prevLv) {
+      rpgState.petLevel = nextCombatLv;
+      if (rpgState.typingStats) rpgState.typingStats.level = nextCombatLv;
+      const newSlots = getMaxTowerSlots();
+      syncBuildPadsToRpgState();
+      syncStatsFromRpgState();
+      spawnShockwaveRing(stageGroup.position, 0xfacc15, 2.2);
+      spawnFloatText(`🎉 Lv.${nextCombatLv} 달성! 타워 슬롯 ${newSlots}개!`, stageGroup.position, '#facc15', 1.25);
+      showLiveCoachingToast(`⭐ 캐릭터 Lv.${nextCombatLv} 레벨업! 타워 최대 배치 수량이 ${newSlots}개로 증가했습니다!`);
+      updateTacticalHudVisibility(combatState.mode === 'SKIRMISH' || combatState.mode === 'WAVE_DEFENSE');
+      return true;
+    }
+    return false;
+  }
+
+  function getEffectiveTowerRange(typeKey, level = 1, padObj = null) {
+    const normType = normalizeTowerTypeKey(typeKey) || 'ballista';
+    const spec = getTowerDef(normType);
+    if (!spec) return 6.5;
+    let r = normType === 'arc'
+      ? (8.4 + Math.max(0, Math.min(4, (level || 1) - 1)) * 0.95)
+      : spec.range * (1.0 + Math.max(0, (level || 1) - 1) * 0.08);
+    if (padObj) padObj.hasHighGroundBuff = false;
+    if (padObj && padObj.group) {
+      for (let i = 0; i < desktopIconBarricades.length; i++) {
+        const b = desktopIconBarricades[i];
+        if (!b.destroyed && (b.kind === 'folder' || b.kind === 'pc') && Math.hypot(b.wx - padObj.group.position.x, b.wy - padObj.group.position.y) <= 2.35) {
+          r *= 1.18; // +18% High-Ground Folder Barricade Range Aura
+          padObj.hasHighGroundBuff = true;
+          break;
+        }
+      }
+    }
+    return r;
   }
 
   function getTowerBuildDiscountedCost(baseGoldCost) {
@@ -2359,232 +2463,634 @@ export function createWorldRPGDefenseSubsystem(ctx) {
     return m;
   }
 
-  function buildTowerMeshForPad(padObj, typeKey, level) {
+  function buildTowerMeshForPad(padObj, rawTypeKey, level) {
     disposeObjectTreeChildren(padObj.turretRoot);
     padObj.turretHead = null;
+    padObj.pitchGroup = null;
     padObj.barrelMesh = null;
     padObj.orbMesh = null;
     padObj.orbitGroup = null;
     padObj.crownGroup = null;
+    padObj.animParts = null;
     padObj.recoil = 0;
-    padObj.type = typeKey || null;
-    padObj.level = level || 0;
+
+    const normType = normalizeTowerTypeKey(rawTypeKey);
+    padObj.type = normType || null;
+    padObj.level = normType ? Math.max(1, Math.min(5, parseInt(level, 10) || 1)) : 0;
 
     const pool = getTowerAssetPool();
 
-    if (!typeKey || level <= 0 || !TOWER_DEFS[typeKey]) {
+    if (!normType || padObj.level <= 0 || !TOWER_DEFS[normType]) {
       padObj.runeMat.uniforms.uColor.value.setHex(0xfde047);
       padObj.runeMat.uniforms.uOccupied.value = 0.0;
-      padObj.beaconGroup.visible = true;
+      padObj.beaconGroup.visible = !padObj.isLocked;
+      if (padObj.plotPlate) padObj.plotPlate.visible = !padObj.isLocked;
+      if (padObj.plinthMesh) padObj.plinthMesh.visible = false;
       padObj.rangeField.visible = false;
+      padObj.walkBuildProgress = 0;
       return;
     }
 
-    const spec = TOWER_DEFS[typeKey];
+    const spec = TOWER_DEFS[normType];
+    const lv = padObj.level;
     padObj.beaconGroup.visible = false;
+    if (padObj.plotPlate) padObj.plotPlate.visible = false;
+    if (padObj.plinthMesh) padObj.plinthMesh.visible = false;
+    if (padObj.walkRingMesh) padObj.walkRingMesh.visible = false;
+    padObj.walkBuildProgress = 0;
     padObj.runeMat.uniforms.uColor.value.setHex(spec.accentHex);
     padObj.runeMat.uniforms.uOccupied.value = 1.0;
-    padObj.rangeField.scale.setScalar(spec.range);
+    padObj.rangeField.scale.setScalar(getEffectiveTowerRange(normType, lv, padObj));
     padObj.rangeFieldMat.uniforms.uColor.value.setHex(spec.accentHex);
 
-    const lv = Math.max(1, Math.min(5, level));
-    const G = pool.geo;
-    const M = pool.mat;
+    const matHelpers = {
+      makeSoftVinylMat,
+      makeDefenseSatinMetalMat,
+      makeDefenseCrystalMat,
+      makeAdditiveHaloMat,
+    };
+    const built = buildOfficeTower3D(THREE, matHelpers, normType, lv);
+    padObj.turretHead = built.turretHead || null;
+    padObj.pitchGroup = built.pitchGroup || null;
+    padObj.animParts = built.animParts || null;
+    padObj.turretRoot.add(built.root);
+    padObj.turretRoot.rotation.x = 0.32;
 
-    // 1. Sculpted Stone Pedestal + Brushed Gold Collar
-    padObj.turretRoot.add(makeSharedMesh(G.pedestal, M.stone));
-    const col = makeSharedMesh(G.collar, M.gold);
-    col.position.y = 0.27;
-    padObj.turretRoot.add(col);
-
-    // 2. Unified Rotating Head Sub-Group (all aiming pieces move cleanly together!)
-    const yawWrap = new THREE.Group();
-    yawWrap.position.y = typeKey === 'sniper' ? 0.76 : (typeKey === 'cannon' ? 0.44 : 0.36);
-    yawWrap.rotation.y = 0.32;
-    const pitchWrap = new THREE.Group();
-    yawWrap.add(pitchWrap);
-    padObj.turretHead = yawWrap;
-    padObj.pitchGroup = pitchWrap;
-
-    if (typeKey === 'ballista') {
-      const turn = makeSharedMesh(G.balTurntable, M.wood);
-      turn.position.y = 0.30;
-      padObj.turretRoot.add(turn);
-
-      const stock = makeSharedMesh(G.balStock, M.wood);
-      const limbL = makeSharedMesh(G.balLimbL, M.wood);
-      const limbR = makeSharedMesh(G.balLimbR, M.wood);
-      const capL = makeSharedMesh(G.balLimbCap, M.gold);
-      capL.position.set(-0.18, 0.02, 0.48);
-      const capR = makeSharedMesh(G.balLimbCap, M.gold);
-      capR.position.set(-0.18, 0.02, -0.48);
-      const str = makeSharedMesh(G.balString, M.whiteHot);
-      str.rotation.x = Math.PI / 2;
-      str.position.set(-0.16, 0.02, 0);
-      const bolt = makeSharedMesh(G.balBolt, M.pipGold);
-      bolt.position.set(0.18, 0.05, 0);
-      pitchWrap.add(stock, limbL, limbR, capL, capR, str, bolt);
-      if (lv >= 3) {
-        const l2 = makeSharedMesh(G.balLimbL, M.gold);
-        l2.position.y = 0.09;
-        l2.scale.setScalar(0.84);
-        const r2 = makeSharedMesh(G.balLimbR, M.gold);
-        r2.position.y = 0.09;
-        r2.scale.setScalar(0.84);
-        pitchWrap.add(l2, r2);
-      }
-      padObj.turretRoot.add(yawWrap);
-    } else if (typeKey === 'cannon') {
-      const drum = makeSharedMesh(G.cannonDrum, M.wood);
-      drum.position.y = 0.32;
-      padObj.turretRoot.add(drum);
-
-      const barrel = makeSharedMesh(G.cannonBarrel, M.gunmetal);
-      const band1 = makeSharedMesh(G.cannonRing, M.gold);
-      band1.rotation.y = Math.PI / 2;
-      band1.position.set(-0.02, 0, 0);
-      const band2 = makeSharedMesh(G.cannonRing, M.gold);
-      band2.rotation.y = Math.PI / 2;
-      band2.position.set(0.32, 0, 0);
-      band2.scale.setScalar(1.12);
-      const boreGlow = makeSharedMesh(G.cannonCore, M.emberHalo);
-      boreGlow.position.set(0.36, 0, 0);
-      pitchWrap.add(barrel, band1, band2, boreGlow);
-      if (lv >= 3) {
-        const chL = makeSharedMesh(G.cannonCheek, M.gold);
-        chL.rotation.z = Math.PI / 2;
-        chL.position.set(0.02, -0.04, 0.21);
-        const chR = makeSharedMesh(G.cannonCheek, M.gold);
-        chR.rotation.z = Math.PI / 2;
-        chR.position.set(0.02, -0.04, -0.21);
-        pitchWrap.add(chL, chR);
-      }
-      padObj.turretRoot.add(yawWrap);
-    } else if (typeKey === 'frost') {
-      // 4-petal sculpted alabaster lotus cradle hugging glacial crystal
-      for (let pi = 0; pi < 4; pi++) {
-        const ang = (pi * Math.PI) / 2 + Math.PI * 0.25;
-        const pet = makeSharedMesh(G.frostPetal, M.frostBody);
-        pet.position.set(Math.cos(ang) * 0.17, 0.39, Math.sin(ang) * 0.17);
-        pet.rotation.set(Math.sin(ang) * 0.38, 0, -Math.cos(ang) * 0.38);
-        padObj.turretRoot.add(pet);
-      }
-      const cryGroup = new THREE.Group();
-      cryGroup.position.y = 0.74;
-      const outerC = makeSharedMesh(G.frostCrystal, M.frostCry);
-      outerC.scale.set(0.74, 1.52, 0.74);
-      const coreC = makeSharedMesh(G.frostCore, M.whiteHot);
-      coreC.scale.set(0.74, 1.52, 0.74);
-      const haloC = makeSharedMesh(G.frostHalo, M.frostHalo);
-      cryGroup.add(outerC, coreC, haloC);
-      padObj.orbMesh = cryGroup;
-      padObj.turretRoot.add(cryGroup);
-
-      if (lv >= 3) {
-        const orbGrp = new THREE.Group();
-        orbGrp.position.y = 0.74;
-        for (let si = 0; si < 2; si++) {
-          const sh = makeSharedMesh(G.frostShard, M.frostCry);
-          sh.scale.set(0.7, 1.4, 0.7);
-          sh.position.set(si === 0 ? 0.34 : -0.34, 0, 0);
-          orbGrp.add(sh);
-        }
-        padObj.orbitGroup = orbGrp;
-        padObj.turretRoot.add(orbGrp);
-      }
-    } else if (typeKey === 'arc') {
-      const spire = makeSharedMesh(G.arcSpire, M.arcIndigo);
-      const coil1 = makeSharedMesh(G.arcCoil, M.copper);
-      coil1.position.y = 0.44;
-      padObj.turretRoot.add(spire, coil1);
-      if (lv >= 3) {
-        const coil2 = makeSharedMesh(G.arcCoil, M.gold);
-        coil2.scale.setScalar(0.82);
-        coil2.position.y = 0.62;
-        padObj.orbitGroup = coil2;
-        padObj.turretRoot.add(coil2);
-      }
-      for (let pi = 0; pi < 3; pi++) {
-        const ang = (pi * Math.PI * 2) / 3;
-        const pr = makeSharedMesh(G.arcProng, M.copper);
-        pr.position.set(Math.cos(ang) * 0.14, 0.80, Math.sin(ang) * 0.14);
-        pr.rotation.set(Math.sin(ang) * 0.25, 0, -Math.cos(ang) * 0.25);
-        padObj.turretRoot.add(pr);
-      }
-      const orbGrp = new THREE.Group();
-      orbGrp.position.y = 0.92;
-      orbGrp.add(makeSharedMesh(G.arcOrb, M.whiteHot), makeSharedMesh(G.arcOrbHalo, M.arcHalo));
-      padObj.orbMesh = orbGrp;
-      padObj.turretRoot.add(orbGrp);
-    } else if (typeKey === 'sniper') {
-      const mast = makeSharedMesh(G.sniperMast, M.sniperPlum);
-      const gimbal = makeSharedMesh(G.sniperGimbal, M.gold);
-      gimbal.position.y = 0.74;
-      gimbal.rotation.x = Math.PI / 2;
-      padObj.turretRoot.add(mast, gimbal);
-
-      const railTop = makeSharedMesh(G.sniperRail, M.gunmetal);
-      railTop.position.set(0.18, 0.055, 0);
-      const railBot = makeSharedMesh(G.sniperRail, M.sniperPlum);
-      railBot.position.set(0.18, -0.055, 0);
-      const scope = makeSharedMesh(G.sniperScope, M.gold);
-      scope.position.set(0.05, 0.12, 0);
-      const lens = makeSharedMesh(G.sniperLens, M.whiteHot);
-      lens.position.set(0.54, 0, 0);
-      const lensHalo = makeSharedMesh(G.sniperLensHalo, M.sniperHalo);
-      lensHalo.position.set(0.54, 0, 0);
-      pitchWrap.add(railTop, railBot, scope, lens, lensHalo);
-      if (lv >= 3) {
-        const w1 = makeSharedMesh(G.sniperWing, M.gold);
-        w1.position.set(-0.08, 0.12, 0.12);
-        w1.rotation.x = 0.65;
-        const w2 = makeSharedMesh(G.sniperWing, M.gold);
-        w2.position.set(-0.08, 0.12, -0.12);
-        w2.rotation.x = -0.65;
-        pitchWrap.add(w1, w2);
-      }
-      padObj.turretRoot.add(yawWrap);
-    }
-
-    // 3. Lv.1~5 Legible Architectural Evolution + Front Framed Pip Gems
-    if (lv >= 2) {
-      const wr = makeSharedMesh(G.waistRing, M.gold);
-      wr.position.y = 0.16;
-      padObj.turretRoot.add(wr);
-    }
     if (lv >= 4) {
-      const auraDisc = makeSharedMesh(G.auraDisc, M.goldHalo);
+      const auraDisc = makeSharedMesh(pool.geo.auraDisc, pool.mat.goldHalo);
       auraDisc.rotation.x = -Math.PI * 0.36;
       auraDisc.position.y = 0.03;
       padObj.turretRoot.add(auraDisc);
     }
-    if (lv >= 5) {
-      const crownGrp = new THREE.Group();
-      crownGrp.position.y = typeKey === 'sniper' || typeKey === 'arc' ? 1.18 : 1.02;
-      const halo = makeSharedMesh(G.crownHalo, M.gold);
-      crownGrp.add(halo);
-      for (let si = 0; si < 4; si++) {
-        const ang = (si * Math.PI) / 2;
-        const gem = makeSharedMesh(G.pipGem, M.pipGold);
-        gem.position.set(Math.cos(ang) * 0.36, 0.05, Math.sin(ang) * 0.36);
-        crownGrp.add(gem);
-      }
-      padObj.crownGroup = crownGrp;
-      padObj.turretRoot.add(crownGrp);
-    }
 
-    // Front bevel level pip gems (1..5 clearly readable)
-    const span = Math.min(5, lv);
-    for (let i = 0; i < span; i++) {
-      const ang = (i - (span - 1) * 0.5) * 0.32;
-      const pip = makeSharedMesh(G.pipGem, M.pipGold);
-      pip.position.set(Math.sin(ang) * 0.36, 0.12, Math.cos(ang) * 0.36);
-      padObj.turretRoot.add(pip);
-    }
-
-    const lvScale = 0.74 + lv * 0.045 + (lv >= 4 ? 0.03 : 0);
+    const lvScale = 1.82 + lv * 0.11 + (lv >= 5 ? 0.08 : 0);
     padObj.baseScale = lvScale;
     padObj.turretRoot.scale.setScalar(lvScale);
+  }
+
+  // ===========================================================================
+  // 3C. Desktop Icon / Folder / Document 3D Barricade Maze & Random Merge Tower System
+  // ===========================================================================
+  const desktopIconMazeGroup = new THREE.Group();
+  desktopIconMazeGroup.name = 'DesktopIconBarricadeMaze';
+  desktopIconMazeGroup.visible = false;
+  worldRoot.add(desktopIconMazeGroup);
+
+  const desktopIconBarricades = [];
+  const desktopWallLinks = [];
+  let desktopIconMazeBuilt = false;
+  let extraFolderSeq = 0;
+  let freeTowerSeq = 0;
+  let lastDragPathRebuildAt = 0;
+
+  const ksPlotTexCache = new Map();
+  function getKingshotPlotTexture(costNum) {
+    const key = `ks_plot_${costNum}`;
+    if (ksPlotTexCache.has(key)) return ksPlotTexCache.get(key);
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 176;
+    const ctx = c.getContext('2d');
+    ctx.clearRect(0, 0, c.width, c.height);
+
+    ctx.fillStyle = 'rgba(20, 120, 48, 0.36)';
+    ctx.beginPath();
+    ctx.roundRect(14, 14, c.width - 28, c.height - 28, 14);
+    ctx.fill();
+
+    ctx.save();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 7;
+    ctx.setLineDash([20, 13]);
+    ctx.beginPath();
+    ctx.roundRect(14, 14, c.width - 28, c.height - 28, 12);
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.font = '900 58px "Pretendard", "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 8;
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.65)';
+    ctx.strokeText(String(costNum), c.width * 0.5, 68);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(String(costNum), c.width * 0.5, 68);
+
+    const cx = c.width * 0.5;
+    const cy = 128;
+    ctx.fillStyle = '#fbbf24';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 22, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = '#78350f';
+    ctx.stroke();
+    ctx.fillStyle = '#fef08a';
+    ctx.beginPath();
+    ctx.moveTo(cx - 10, cy + 7);
+    ctx.lineTo(cx - 8, cy - 6);
+    ctx.lineTo(cx, cy);
+    ctx.lineTo(cx + 8, cy - 6);
+    ctx.lineTo(cx + 10, cy + 7);
+    ctx.closePath();
+    ctx.fill();
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    ksPlotTexCache.set(key, tex);
+    return tex;
+  }
+
+  function createSinglePadObject(slot) {
+    const pool = getTowerAssetPool();
+    const group = new THREE.Group();
+    group.name = `BuildPad_${slot.id}`;
+    const plotCost = slot.plotCost || 20;
+
+    const padShadow = makeSharedMesh(SHARED_GEO.shadowDisc, SHARED_MAT.softContactShadow);
+    padShadow.rotation.x = -Math.PI * 0.36;
+    padShadow.scale.setScalar(1.55);
+    padShadow.position.y = -0.02;
+    padShadow.renderOrder = 2;
+
+    const plinthMesh = makeSharedMesh(pool.geo.padPlinth, pool.mat.stone);
+    plinthMesh.rotation.x = 0.24;
+    plinthMesh.scale.setScalar(1.36);
+    plinthMesh.visible = false;
+
+    const runeMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uColor: { value: new THREE.Color(0xfde047) },
+        uOccupied: { value: 0.0 },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform vec3 uColor;
+        uniform float uOccupied;
+        varying vec2 vUv;
+        void main() {
+          vec2 p = vUv * 2.0 - 1.0;
+          float r = length(p);
+          if (r > 1.0) discard;
+          float outer = smoothstep(0.055, 0.0, abs(r - 0.86));
+          gl_FragColor = vec4(uColor, outer * (uOccupied > 0.5 ? 0.35 : 0.0));
+        }
+      `,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    });
+    const runeMesh = new THREE.Mesh(pool.geo.padRuneQuad, runeMat);
+    runeMesh.rotation.x = -Math.PI * 0.36;
+    runeMesh.position.y = 0.03;
+    runeMesh.scale.setScalar(1.36);
+    runeMesh.renderOrder = 3;
+
+    const plotTex = getKingshotPlotTexture(plotCost);
+    const plotMat = new THREE.MeshBasicMaterial({
+      map: plotTex,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    });
+    const plotPlate = new THREE.Mesh(new THREE.PlaneGeometry(2.10, 1.44), plotMat);
+    plotPlate.position.set(0, 0, -0.09);
+    plotPlate.rotation.z = -0.10;
+    plotPlate.renderOrder = 3;
+
+    const walkRingMat = new THREE.MeshBasicMaterial({
+      color: 0x4ade80,
+      transparent: true,
+      opacity: 0.88,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const walkRingMesh = new THREE.Mesh(new THREE.RingGeometry(0.88, 1.08, 28), walkRingMat);
+    walkRingMesh.position.set(0, 0, -0.06);
+    walkRingMesh.visible = false;
+    walkRingMesh.renderOrder = 4;
+
+    const beaconGroup = new THREE.Group();
+    beaconGroup.visible = false;
+
+    const rangeFieldMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uColor: { value: new THREE.Color(0x38bdf8) },
+        uAlpha: { value: 0.0 },
+        uTime: { value: 0.0 },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uColor;
+        uniform float uAlpha;
+        uniform float uTime;
+        varying vec2 vUv;
+        void main() {
+          if (uAlpha <= 0.01) discard;
+          vec2 p = vUv * 2.0 - 1.0;
+          float r = length(p);
+          if (r > 1.0) discard;
+          float ang = atan(p.y, p.x);
+          float dash = step(-0.2, sin((ang + uTime * 0.25) * 18.0));
+          float rim = smoothstep(0.028, 0.0, abs(r - 0.97)) * (0.45 + 0.55 * dash);
+          float fill = (1.0 - smoothstep(0.88, 1.0, r)) * 0.09;
+          gl_FragColor = vec4(uColor, (rim * 0.62 + fill) * uAlpha);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    });
+    const rangeField = new THREE.Mesh(pool.geo.rangeDisc, rangeFieldMat);
+    rangeField.rotation.x = 0.0;
+    rangeField.position.y = 0.01;
+    rangeField.visible = false;
+    rangeField.renderOrder = 2;
+
+    const turretRoot = new THREE.Group();
+    group.add(padShadow, plinthMesh, runeMesh, plotPlate, walkRingMesh, beaconGroup, rangeField, turretRoot);
+    padTowersGroup.add(group);
+
+    const padEntry = {
+      id: slot.id,
+      slotIndex: typeof slot.slotIndex === 'number' ? slot.slotIndex : buildPads.length,
+      nx: slot.nx,
+      ny: slot.ny,
+      plotCost,
+      walkBuildProgress: 0,
+      isFreePad: Boolean(slot.isFreePad),
+      isLocked: false,
+      label: slot.label || '왕국 방어 부지',
+      group,
+      ringMesh: runeMesh,
+      runeMat,
+      plinthMesh,
+      plotPlate,
+      walkRingMesh,
+      beaconGroup,
+      rangeField,
+      rangeFieldMat,
+      turretRoot,
+      turretHead: null,
+      pitchGroup: null,
+      animParts: null,
+      orbMesh: null,
+      orbitGroup: null,
+      crownGroup: null,
+      baseScale: 1.15,
+      recoil: 0,
+      rangeAlpha: 0,
+      previewRange: 0,
+      evolvePity: 0,
+      targetMode: 'first',
+      type: null,
+      level: 0,
+      cooldown: 0,
+    };
+    buildPads.push(padEntry);
+    return padEntry;
+  }
+
+  let dynamicCorridorWaypoints = [...MAZE_CORRIDOR_WAYPOINTS];
+  let lastBuiltDesktopIconsSig = '';
+
+  function computeDynamicDesktopCorridorWaypoints() {
+    const GW = 48;
+    const GH = 30;
+    const nxMin = 0.08, nxMax = 0.90;
+    const nyMin = 0.10, nyMax = 0.88;
+    const cellToNorm = (gx, gy) => ({
+      nx: nxMin + (gx / (GW - 1)) * (nxMax - nxMin),
+      ny: nyMin + (gy / (GH - 1)) * (nyMax - nyMin),
+    });
+    const normToCell = (nx, ny) => ({
+      gx: Math.max(0, Math.min(GW - 1, Math.round(((nx - nxMin) / (nxMax - nxMin)) * (GW - 1)))),
+      gy: Math.max(0, Math.min(GH - 1, Math.round(((ny - nyMin) / (nyMax - nyMin)) * (GH - 1)))),
+    });
+
+    const startC = normToCell(0.86, 0.82);
+    const goalC = normToCell(0.14, 0.16);
+    const intactBars = desktopIconBarricades.filter((b) => !b.destroyed && (b.hp === undefined || b.hp > 0));
+    const { xMin, yMin, width, height } = getDesktopWorldBounds();
+    const startWorld = { x: xMin + width * 0.86, y: yMin + height * 0.82 };
+    const activeLinks = computeTacticalWallLinks(intactBars, startWorld);
+
+    // Fine-grained world-space wall cost matching actual icon size (radius ~0.40) + connected links
+    const pointPenalty = (wx, wy) => {
+      let pen = 0;
+      for (let i = 0; i < intactBars.length; i++) {
+        const b = intactBars[i];
+        const r = b.radius || 0.40;
+        const dWorld = Math.hypot(wx - b.wx, wy - b.wy);
+        if (dWorld < r + 0.16) {
+          pen += 220.0;
+        } else if (dWorld < r + 0.34) {
+          pen += (r + 0.34 - dWorld) * 90.0;
+        }
+      }
+      for (let li = 0; li < activeLinks.length; li++) {
+        const { a, b } = activeLinks[li];
+        const dSeg = distToSegment2D(wx, wy, a.wx, a.wy, b.wx, b.wy);
+        if (dSeg < 0.28) {
+          pen += 210.0;
+        } else if (dSeg < 0.44) {
+          pen += (0.44 - dSeg) * 85.0;
+        }
+      }
+      return pen;
+    };
+
+    const cellPenalty = new Float32Array(GW * GH);
+    for (let gy = 0; gy < GH; gy++) {
+      for (let gx = 0; gx < GW; gx++) {
+        const { nx, ny } = cellToNorm(gx, gy);
+        cellPenalty[gy * GW + gx] = pointPenalty(xMin + width * nx, yMin + height * ny);
+      }
+    }
+
+    const dist = new Float32Array(GW * GH).fill(1e9);
+    const prev = new Int32Array(GW * GH).fill(-1);
+    const visited = new Uint8Array(GW * GH);
+    const sIdx = startC.gy * GW + startC.gx;
+    const gIdx = goalC.gy * GW + goalC.gx;
+    dist[sIdx] = 0;
+
+    const dirs = [
+      [1, 0, 1.0], [-1, 0, 1.0], [0, 1, 1.0], [0, -1, 1.0],
+      [1, 1, 1.414], [-1, 1, 1.414], [1, -1, 1.414], [-1, -1, 1.414],
+    ];
+
+    for (let step = 0; step < GW * GH; step++) {
+      let u = -1;
+      let bestD = 1e9;
+      for (let idx = 0; idx < GW * GH; idx++) {
+        if (!visited[idx] && dist[idx] < bestD) {
+          bestD = dist[idx];
+          u = idx;
+        }
+      }
+      if (u === -1 || u === gIdx) break;
+      visited[u] = 1;
+      const ux = u % GW;
+      const uy = Math.floor(u / GW);
+      for (let di = 0; di < dirs.length; di++) {
+        const vx = ux + dirs[di][0];
+        const vy = uy + dirs[di][1];
+        if (vx < 0 || vx >= GW || vy < 0 || vy >= GH) continue;
+        const v = vy * GW + vx;
+        if (visited[v]) continue;
+        const stepCost = dirs[di][2] + cellPenalty[v];
+        if (dist[u] + stepCost < dist[v]) {
+          dist[v] = dist[u] + stepCost;
+          prev[v] = u;
+        }
+      }
+    }
+
+    const rawCells = [];
+    let cur = gIdx;
+    while (cur !== -1) {
+      const cx = cur % GW;
+      const cy = Math.floor(cur / GW);
+      rawCells.push(cellToNorm(cx, cy));
+      if (cur === sIdx) break;
+      cur = prev[cur];
+    }
+    rawCells.reverse();
+    if (rawCells.length < 2) {
+      return [...MAZE_CORRIDOR_WAYPOINTS];
+    }
+
+    // Line-of-sight string-pulling to eliminate coarse grid staircases between open gaps
+    const hasLineOfSight = (pA, pB) => {
+      const ax = xMin + width * pA.nx;
+      const ay = yMin + height * pA.ny;
+      const bx = xMin + width * pB.nx;
+      const by = yMin + height * pB.ny;
+      const segD = Math.hypot(bx - ax, by - ay);
+      const samples = Math.max(3, Math.ceil(segD / 0.25));
+      for (let s = 1; s < samples; s++) {
+        const f = s / samples;
+        if (pointPenalty(ax + (bx - ax) * f, ay + (by - ay) * f) >= 40.0) {
+          return false;
+        }
+      }
+      return true;
+    };
+
+    const pulled = [rawCells[0]];
+    let anchorIdx = 0;
+    while (anchorIdx < rawCells.length - 1) {
+      let farthest = anchorIdx + 1;
+      for (let cand = rawCells.length - 1; cand > anchorIdx + 1; cand--) {
+        if (hasLineOfSight(rawCells[anchorIdx], rawCells[cand])) {
+          farthest = cand;
+          break;
+        }
+      }
+      pulled.push(rawCells[farthest]);
+      anchorIdx = farthest;
+    }
+
+    // Ensure evenly-spaced control points for smooth Catmull-Rom corridor curves & waypoint tracking
+    const spaced = [pulled[0]];
+    for (let i = 0; i < pulled.length - 1; i++) {
+      const pA = pulled[i];
+      const pB = pulled[i + 1];
+      const span = Math.hypot(pB.nx - pA.nx, pB.ny - pA.ny);
+      const subSteps = Math.max(1, Math.ceil(span / 0.22));
+      for (let s = 1; s <= subSteps; s++) {
+        const f = s / subSteps;
+        spaced.push({
+          nx: pA.nx + (pB.nx - pA.nx) * f,
+          ny: pA.ny + (pB.ny - pA.ny) * f,
+        });
+      }
+    }
+    return spaced;
+  }
+
+  function rebuildDynamicDesktopPath() {
+    const bounds = getDesktopWorldBounds();
+    const { xMin, yMin, width, height, baseX, baseY } = bounds;
+    dynamicCorridorWaypoints = [...MAZE_CORRIDOR_WAYPOINTS];
+    for (let z = 0; z < LANE_WAYPOINTS.length; z++) {
+      LANE_WAYPOINTS[z] = dynamicCorridorWaypoints;
+    }
+
+    const pts = [
+      ...dynamicCorridorWaypoints.map((wp) => ({ x: xMin + width * wp.nx, y: yMin + height * wp.ny })),
+      { x: baseX, y: baseY + 0.15 },
+    ];
+
+    for (let i = desktopIconMazeGroup.children.length - 1; i >= 0; i--) {
+      const ch = desktopIconMazeGroup.children[i];
+      if (ch.userData && ch.userData.isPathDot) {
+        desktopIconMazeGroup.remove(ch);
+      }
+    }
+
+    rebuildTacticalPathAndWallVisuals(THREE, desktopIconMazeGroup, {
+      pts,
+      intactBars: [],
+      breachBarIds: new Set(),
+      wallLinksOut: desktopWallLinks,
+      bounds,
+      opaqueTerrain: combatState.opaqueTerrain !== false,
+      kingshotMode: true,
+    });
+
+    for (let pi = 0; pi < buildPads.length; pi++) {
+      const p = buildPads[pi];
+      if (p && p.type && p.rangeField) {
+        p.rangeField.scale.setScalar(getEffectiveTowerRange(p.type, p.level || 1, p));
+      }
+    }
+
+    // Snap moving enemies to the nearest forward waypoint along the new corridor
+    for (let ei = 0; ei < activeEnemies.length; ei++) {
+      const en = activeEnemies[ei];
+      if (!en || en.dyingTimer >= 0 || !en.mesh) continue;
+      let bestIdx = 0;
+      let bestD = 1e9;
+      for (let wi = 0; wi < dynamicCorridorWaypoints.length; wi++) {
+        const wpx = xMin + width * dynamicCorridorWaypoints[wi].nx;
+        const wpy = yMin + height * dynamicCorridorWaypoints[wi].ny;
+        const d = Math.hypot(wpx - en.mesh.position.x, wpy - en.mesh.position.y);
+        if (d < bestD) {
+          bestD = d;
+          bestIdx = wi;
+        }
+      }
+      en.waypointIdx = Math.min(dynamicCorridorWaypoints.length - 1, bestIdx + (bestD < 0.75 ? 1 : 0));
+      en.waypointReached = false;
+    }
+  }
+
+  function damageDesktopIconBarricade(bar, dmg, attackerEnemy = null) {
+    if (!bar || bar.destroyed || bar.hp <= 0) return false;
+    bar.hp = Math.max(0, bar.hp - Math.max(1, dmg));
+    bar.hitFlashTimer = 0.26;
+    if (bar.hpBarMesh) {
+      setPillBarValues(bar.hpBarMesh, bar.hp / Math.max(1, bar.maxHp), 0, false);
+    }
+    spawnParticleBurst({ x: bar.wx, y: bar.wy + 0.45 }, bar.kind === 'folder' ? 0xfbbf24 : 0x38bdf8, 6, 1.05);
+
+    if (bar.hp <= 0) {
+      bar.destroyed = true;
+      if (bar.mesh) {
+        bar.mesh.scale.setScalar(0.20);
+        bar.mesh.position.z = -0.18;
+      }
+      if (bar.hpBarMesh) bar.hpBarMesh.visible = false;
+      spawnShockwaveRing({ x: bar.wx, y: bar.wy }, 0xef4444, 1.85);
+      spawnFloatText(`💥 [방어막 돌파!] ${bar.label} 무너짐!`, { x: bar.wx, y: bar.wy }, '#f87171', 1.12);
+      rebuildDynamicDesktopPath();
+      return true;
+    } else {
+      const hitter = attackerEnemy && attackerEnemy.officeSpec ? attackerEnemy.officeSpec.nameKr : '적군';
+      spawnFloatText(`🔨 ${bar.label} 타격! (${bar.hp}/${bar.maxHp})`, { x: bar.wx, y: bar.wy }, '#fde047', 0.92);
+      return false;
+    }
+  }
+
+  function restoreAllDesktopIconBarricades() {
+    for (let i = 0; i < desktopIconBarricades.length; i++) {
+      const b = desktopIconBarricades[i];
+      b.destroyed = true;
+      b.hp = b.maxHp || 6;
+      b.hitFlashTimer = 0;
+      if (b.mesh) b.mesh.visible = false;
+      if (b.hpBarMesh) b.hpBarMesh.visible = false;
+    }
+  }
+
+  function ensureDesktopIconMazeBuilt(forceRebuild = false) {
+    const { xMin, yMin, width, height } = getDesktopWorldBounds();
+    const userIcons = Array.isArray(rpgState.desktopIcons) && rpgState.desktopIcons.length > 0
+      ? rpgState.desktopIcons
+      : DEFAULT_DESKTOP_ICON_BARRICADES;
+    const iconsSig = `${Math.round(width * 10)}x${Math.round(height * 10)}|` + userIcons.map((u) => `${u.label || ''}:${u.nx}:${u.ny}`).join('|');
+
+    if (!desktopIconMazeBuilt || forceRebuild || iconsSig !== lastBuiltDesktopIconsSig) {
+      desktopIconMazeBuilt = true;
+      lastBuiltDesktopIconsSig = iconsSig;
+      disposeObjectTreeChildren(desktopIconMazeGroup);
+      desktopIconBarricades.length = 0;
+
+      const matHelpers = { makeSoftVinylMat, makeDefenseSatinMetalMat, makeDefenseCrystalMat, makeAdditiveHaloMat };
+      const customPosMap = rpgState.customIconPositions || {};
+
+      userIcons.forEach((rawSpec, idx) => {
+        const key = rawSpec.fileKey || rawSpec.id || `ico_${idx}`;
+        const savedPos = customPosMap[key];
+        const nx = savedPos ? savedPos.nx : (Number.isFinite(rawSpec.nx) ? rawSpec.nx : 0.50);
+        const ny = savedPos ? savedPos.ny : (Number.isFinite(rawSpec.ny) ? rawSpec.ny : 0.50);
+        const maxHp = rawSpec.maxHp || (rawSpec.kind === 'folder' ? 7 : (rawSpec.kind === 'trash' || rawSpec.kind === 'pc' ? 8 : 5));
+        const spec = {
+          ...rawSpec,
+          id: rawSpec.id || `real_ico_${idx}`,
+          fileKey: key,
+          nx,
+          ny,
+          maxHp,
+          hp: maxHp,
+          destroyed: false,
+          hitFlashTimer: 0,
+        };
+        const mesh = buildDesktopIconBarricade3D(THREE, matHelpers, spec);
+        mesh.scale.setScalar(0.50);
+        mesh.visible = false;
+        const hpBarMesh = createRoundedPillBarMesh(
+          0.95,
+          0.14,
+          spec.kind === 'folder' ? 0xfbbf24 : (spec.kind === 'xlsx' ? 0x4ade80 : 0x38bdf8),
+          false
+        );
+        hpBarMesh.position.set(0, 1.38, 0.08);
+        mesh.add(hpBarMesh);
+        desktopIconMazeGroup.add(mesh);
+        desktopIconBarricades.push({
+          ...spec,
+          mesh,
+          hpBarMesh,
+          destroyed: true,
+          wx: xMin + width * nx,
+          wy: yMin + height * ny,
+          radius: 0.40,
+        });
+      });
+
+      rebuildDynamicDesktopPath();
+    }
+
+    // Keep legacy desktop icon barricades hidden in Kingshot diorama mode
+    for (let i = 0; i < desktopIconBarricades.length; i++) {
+      const b = desktopIconBarricades[i];
+      b.wx = xMin + width * b.nx;
+      b.wy = yMin + height * b.ny;
+      if (b.mesh) b.mesh.visible = false;
+    }
   }
 
   function ensureBuildPadsInitialized() {
@@ -2593,137 +3099,7 @@ export function createWorldRPGDefenseSubsystem(ctx) {
     const pool = getTowerAssetPool();
 
     PAD_SLOT_SPECS.forEach((slot) => {
-      const group = new THREE.Group();
-      group.name = `BuildPad_${slot.id}`;
-
-      const padShadow = makeSharedMesh(SHARED_GEO.shadowDisc, SHARED_MAT.softContactShadow);
-      padShadow.rotation.x = -Math.PI * 0.36;
-      padShadow.scale.setScalar(1.22);
-      padShadow.position.y = -0.02;
-      padShadow.renderOrder = 2;
-
-      const plinthMesh = makeSharedMesh(pool.geo.padPlinth, pool.mat.stone);
-      plinthMesh.rotation.x = 0.24;
-
-      const runeMat = new THREE.ShaderMaterial({
-        uniforms: {
-          uTime: { value: 0 },
-          uColor: { value: new THREE.Color(0xfde047) },
-          uOccupied: { value: 0.0 },
-        },
-        vertexShader: `
-          varying vec2 vUv;
-          void main() {
-            vUv = uv;
-            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-          }
-        `,
-        fragmentShader: `
-          uniform float uTime;
-          uniform vec3 uColor;
-          uniform float uOccupied;
-          varying vec2 vUv;
-          void main() {
-            vec2 p = vUv * 2.0 - 1.0;
-            float r = length(p);
-            if (r > 1.0) discard;
-            float ang = atan(p.y, p.x);
-            float outer = smoothstep(0.055, 0.0, abs(r - 0.86));
-            float inner = smoothstep(0.04, 0.0, abs(r - 0.62));
-            float ticks = pow(max(0.0, cos((ang + uTime * 0.7) * 8.0)), 4.0) * smoothstep(0.08, 0.0, abs(r - 0.74));
-            float a = clamp(outer * 0.80 + inner * (uOccupied > 0.5 ? 0.25 : 0.55) + ticks * 0.65, 0.0, 1.0);
-            gl_FragColor = vec4(uColor, a * (uOccupied > 0.5 ? 0.58 : 0.82));
-          }
-        `,
-        transparent: true,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-        toneMapped: false,
-      });
-      const runeMesh = new THREE.Mesh(pool.geo.padRuneQuad, runeMat);
-      runeMesh.rotation.x = -Math.PI * 0.36;
-      runeMesh.position.y = 0.03;
-      runeMesh.renderOrder = 3;
-
-      const beaconGroup = new THREE.Group();
-      beaconGroup.position.y = 0.22;
-      beaconGroup.add(
-        makeSharedMesh(pool.geo.beaconCry, pool.mat.pipGold),
-        makeSharedMesh(pool.geo.beaconHalo, pool.mat.goldHalo)
-      );
-
-      const rangeFieldMat = new THREE.ShaderMaterial({
-        uniforms: {
-          uColor: { value: new THREE.Color(0x38bdf8) },
-          uAlpha: { value: 0.0 },
-          uTime: { value: 0.0 },
-        },
-        vertexShader: `
-          varying vec2 vUv;
-          void main() {
-            vUv = uv;
-            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-          }
-        `,
-        fragmentShader: `
-          uniform vec3 uColor;
-          uniform float uAlpha;
-          uniform float uTime;
-          varying vec2 vUv;
-          void main() {
-            if (uAlpha <= 0.01) discard;
-            vec2 p = vUv * 2.0 - 1.0;
-            float r = length(p);
-            if (r > 1.0) discard;
-            float ang = atan(p.y, p.x);
-            float dash = step(-0.2, sin((ang + uTime * 0.25) * 18.0));
-            float rim = smoothstep(0.028, 0.0, abs(r - 0.97)) * (0.45 + 0.55 * dash);
-            float fill = (1.0 - smoothstep(0.88, 1.0, r)) * 0.09;
-            gl_FragColor = vec4(uColor, (rim * 0.62 + fill) * uAlpha);
-          }
-        `,
-        transparent: true,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-        toneMapped: false,
-      });
-      const rangeField = new THREE.Mesh(pool.geo.rangeDisc, rangeFieldMat);
-      rangeField.rotation.x = 0.0;
-      rangeField.position.y = 0.01;
-      rangeField.visible = false;
-      rangeField.renderOrder = 2;
-
-      const turretRoot = new THREE.Group();
-      group.add(padShadow, plinthMesh, runeMesh, beaconGroup, rangeField, turretRoot);
-      padTowersGroup.add(group);
-
-      buildPads.push({
-        id: slot.id,
-        nx: slot.nx,
-        ny: slot.ny,
-        label: slot.label,
-        group,
-        ringMesh: runeMesh,
-        runeMat,
-        beaconGroup,
-        rangeField,
-        rangeFieldMat,
-        turretRoot,
-        turretHead: null,
-        pitchGroup: null,
-        orbMesh: null,
-        orbitGroup: null,
-        crownGroup: null,
-        baseScale: 0.80,
-        recoil: 0,
-        rangeAlpha: 0,
-        previewRange: 0,
-        targetMode: 'first',
-        type: null,
-        level: 0,
-        cooldown: 0,
-      });
+      createSinglePadObject(slot);
     });
 
     // Ensure Partner Plump 5-Point Beveled Golden Star-Orb + Starlight Ring + Gaussian Synchro Tether
@@ -2814,17 +3190,508 @@ export function createWorldRPGDefenseSubsystem(ctx) {
 
   function syncBuildPadsToRpgState() {
     ensureBuildPadsInitialized();
+    ensureDesktopIconMazeBuilt();
     const { xMin, yMin, width, height } = getDesktopWorldBounds();
+    const maxSlots = getMaxTowerSlots();
     const statePads = rpgState.towerPads || {};
-    buildPads.forEach((pad) => {
+
+    // Respect Character-Level Tower Limit: enforce active towers <= maxSlots
+    let activeAssigned = 0;
+    buildPads.forEach((pad, idx) => {
       pad.group.position.set(xMin + width * pad.nx, yMin + height * pad.ny, -0.05);
-      const info = statePads[pad.id] || { type: null, level: 0 };
-      const wantType = info.type || null;
-      const wantLv = Math.max(0, Math.min(5, parseInt(info.level || 0, 10) || 0));
+      const info = statePads[pad.id] || { type: pad.type || null, level: pad.level || 0 };
+      let wantType = normalizeTowerTypeKey(info.type) || null;
+      let wantLv = wantType ? Math.max(1, Math.min(5, parseInt(info.level || 1, 10) || 1)) : 0;
+
+      if (wantType && wantLv > 0) {
+        if (activeAssigned < maxSlots) {
+          activeAssigned += 1;
+        } else {
+          // Excess saved pads above current Character Level remain locked/hidden until leveled up
+          wantType = null;
+          wantLv = 0;
+        }
+      }
+
+      if (!pad.isFreePad) {
+        pad.isLocked = (idx >= maxSlots);
+        pad.group.visible = !pad.isLocked || Boolean(wantType);
+      } else {
+        pad.isLocked = false;
+        pad.group.visible = Boolean(wantType);
+      }
+
       if (pad.type !== wantType || pad.level !== wantLv) {
         buildTowerMeshForPad(pad, wantType, wantLv);
+      } else if (!pad.type) {
+        pad.beaconGroup.visible = !pad.isLocked;
       }
     });
+  }
+
+  // Distance from point (px, py) to segment (ax, ay)-(bx, by)
+  function distToSegment2D(px, py, ax, ay, bx, by) {
+    const dx = bx - ax;
+    const dy = by - ay;
+    const len2 = dx * dx + dy * dy;
+    if (len2 <= 1e-6) return Math.hypot(px - ax, py - ay);
+    const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2));
+    return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+  }
+
+  function isWorldPointOnCorridorCenterline(wx, wy, minClearance = 0.72) {
+    const { xMin, yMin, width, height, baseX, baseY } = getDesktopWorldBounds();
+    const wps = (dynamicCorridorWaypoints && dynamicCorridorWaypoints.length > 0) ? dynamicCorridorWaypoints : MAZE_CORRIDOR_WAYPOINTS;
+    const pts = [
+      ...wps.map((wp) => ({ x: xMin + width * wp.nx, y: yMin + height * wp.ny })),
+      { x: baseX + 0.85, y: baseY + 0.45 },
+    ];
+    for (let i = 0; i < pts.length - 1; i++) {
+      if (distToSegment2D(wx, wy, pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y) < minClearance) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function canPlaceFreeTowerAtWorld(wx, wy) {
+    if (getActiveTowerCount() >= getMaxTowerSlots()) return false;
+    const { xMin, xMax, yMin, yMax, baseX, baseY } = getDesktopWorldBounds();
+    if (wx < xMin + 0.9 || wx > xMax - 0.9 || wy < yMin + 0.9 || wy > yMax - 0.9) return false;
+    if (Math.hypot(wx - baseX, wy - baseY) < 2.2) return false;
+    for (let i = 0; i < buildPads.length; i++) {
+      const p = buildPads[i];
+      if (p.type && Math.hypot(p.group.position.x - wx, p.group.position.y - wy) < 1.02) return false;
+    }
+    for (let i = 0; i < desktopIconBarricades.length; i++) {
+      const b = desktopIconBarricades[i];
+      if (!b.destroyed && Math.hypot(b.wx - wx, b.wy - wy) < 0.78) return false;
+    }
+    if (isWorldPointOnCorridorCenterline(wx, wy, 0.65)) return false;
+    return true;
+  }
+
+  const STAR_TIER_NAMES = {
+    1: 'LV.1 기초형',
+    2: 'LV.2 강화형',
+    3: 'LV.3 숙련형',
+    4: 'LV.4 정예형',
+    5: 'LV.5 최종형(MAX)',
+  };
+
+  function getActiveTowerCount() {
+    return buildPads.filter((p) => Boolean(p.type && p.level > 0)).length;
+  }
+
+  function getRandomSummonCost() {
+    return getTowerBuildDiscountedCost(48 + getActiveTowerCount() * 14);
+  }
+
+  function rollRandomTowerType(excludeType = null) {
+    const keys = OFFICE_TOWER_KEYS.filter((k) => k !== normalizeTowerTypeKey(excludeType));
+    return keys[Math.floor(Math.random() * keys.length)] || 'ballista';
+  }
+
+  function rollRandomTowerStar() {
+    // High-difficulty progression: summon yields LV.1 (88%) or LV.2 (12%); LV.3~LV.5 require risky evolution!
+    return Math.random() < 0.12 ? 2 : 1;
+  }
+
+  function triggerTowerJackpotFanfare(pad, starLv, spec, prefix = '🎲 랜덤 소환') {
+    const stInfo = getTowerStageSpec(spec.key, starLv);
+    if (starLv >= 4) {
+      triggerCameraShake(0.22);
+      const skyPos = { x: pad.group.position.x, y: pad.group.position.y + 4.2 };
+      spawnRibbonSegment(skyPos, pad.group.position, 0xfacc15, 0.52, 0.45, true);
+      spawnShockwaveRing(pad.group.position, 0xfacc15, 2.6);
+      spawnParticleBurst(pad.group.position, 0xfde047, 16, 1.6);
+      combatState.hasteBuffTimer = Math.max(combatState.hasteBuffTimer || 0, 5.0);
+      showDefenseStoryBanner(
+        starLv >= 5 ? '👑 LV.5 최종형(MAX) 타워 진화 강림!' : '🔥 LV.4 정예형 타워 진화 성공!',
+        `${spec.icon} ${stInfo.name} (${STAR_TIER_NAMES[starLv]})`,
+        stInfo.desc,
+        '#facc15',
+        3600
+      );
+      spawnFloatText(`👑 ${stInfo.name}!!`, pad.group.position, '#facc15', 1.30);
+    } else if (starLv === 3) {
+      spawnShockwaveRing(pad.group.position, 0x38bdf8, 2.0);
+      spawnParticleBurst(pad.group.position, 0x7dd3fc, 12, 1.35);
+      spawnFloatText(`✨ LV.3 ${spec.icon}${stInfo.name}!`, pad.group.position, '#38bdf8', 1.18);
+    } else {
+      spawnShockwaveRing(pad.group.position, spec.accentHex, 1.35);
+      spawnFloatText(`${prefix}: ${STAR_TIER_NAMES[starLv]} ${spec.icon}${stInfo.name}`, pad.group.position, starLv === 2 ? '#38bdf8' : spec.accentCss, 1.05);
+    }
+  }
+
+  function summonRandomTowerAtPad(padId, freeSummon = false) {
+    const pad = buildPads.find((p) => p.id === padId);
+    if (!pad || pad.type) return false;
+    const maxSlots = getMaxTowerSlots();
+    if (pad.isLocked || getActiveTowerCount() >= maxSlots) {
+      const charLv = Math.max(1, Number(rpgState.petLevel || 1));
+      showLiveCoachingToast(`🔒 캐릭터 Lv.${charLv} 타워 배치 한도 (${getActiveTowerCount()}/${maxSlots}기)! 적 처치로 레벨업 시 슬롯이 늘어납니다.`);
+      return false;
+    }
+    const cost = freeSummon ? 0 : getRandomSummonCost();
+    if ((rpgState.gold || 0) < cost) {
+      showLiveCoachingToast(`⚠️ 골드 부족! 랜덤 타워 소환에 ${cost}G가 필요합니다.`);
+      return false;
+    }
+    const rType = rollRandomTowerType();
+    const rStar = rollRandomTowerStar();
+    const spec = getTowerDef(rType);
+    rpgState.gold -= cost;
+    if (!rpgState.towerPads) rpgState.towerPads = {};
+    rpgState.towerPads[pad.id] = { type: rType, level: rStar };
+    pad.evolvePity = 0;
+    pad.investedGold = cost;
+    buildTowerMeshForPad(pad, rType, rStar);
+    triggerTowerJackpotFanfare(pad, rStar, spec, '🎲 랜덤 소환');
+    if (typeof window.emitPpongSync === 'function') {
+      window.emitPpongSync({
+        type: 'tower_pad_action',
+        action: 'random_summon',
+        padId: pad.id,
+        towerType: rType,
+        level: rStar,
+        cost,
+        goldDelta: -cost,
+      });
+    }
+    hideBuildPadPopover();
+    updateTacticalHudVisibility(true);
+    return true;
+  }
+
+  function summonRandomTowerAtWorld(wx, wy) {
+    const maxSlots = getMaxTowerSlots();
+    const curCount = getActiveTowerCount();
+    if (curCount >= maxSlots) {
+      const charLv = Math.max(1, Number(rpgState.petLevel || 1));
+      showLiveCoachingToast(`🔒 캐릭터 Lv.${charLv} 타워 한도 (${curCount}/${maxSlots}기)! 적 처치 레벨업 시 슬롯이 확장됩니다.`);
+      return false;
+    }
+    const cost = getRandomSummonCost();
+    if ((rpgState.gold || 0) < cost) {
+      showLiveCoachingToast(`⚠️ 골드 부족! 랜덤 타워 소환에 ${cost}G가 필요합니다.`);
+      return false;
+    }
+    const { xMin, yMin, width, height } = getDesktopWorldBounds();
+    const nx = THREE.MathUtils.clamp((wx - xMin) / Math.max(1, width), 0.08, 0.92);
+    const ny = THREE.MathUtils.clamp((wy - yMin) / Math.max(1, height), 0.12, 0.88);
+    let pad = buildPads.find((p) => !p.isLocked && !p.type && p.isFreePad);
+    if (pad) {
+      pad.nx = nx;
+      pad.ny = ny;
+      pad.group.visible = true;
+      pad.group.position.set(wx, wy, -0.05);
+    } else {
+      freeTowerSeq += 1;
+      pad = createSinglePadObject({
+        id: `free_${freeTowerSeq}`,
+        slotIndex: 90 + freeTowerSeq,
+        nx,
+        ny,
+        isFreePad: true,
+        label: `자유 거점 #${freeTowerSeq}`,
+      });
+      pad.group.position.set(wx, wy, -0.05);
+    }
+    return summonRandomTowerAtPad(pad.id, false);
+  }
+
+  // Prime candidate normalized spots around the S-Curve Desktop Icon Maze Corridor
+  const AUTO_MAZE_FLANK_SPOTS = [
+    { nx: 0.78, ny: 0.56 }, { nx: 0.65, ny: 0.52 }, { nx: 0.66, ny: 0.66 },
+    { nx: 0.54, ny: 0.34 }, { nx: 0.42, ny: 0.36 }, { nx: 0.42, ny: 0.56 },
+    { nx: 0.31, ny: 0.42 }, { nx: 0.31, ny: 0.78 }, { nx: 0.18, ny: 0.42 },
+    { nx: 0.79, ny: 0.70 }, { nx: 0.54, ny: 0.82 }, { nx: 0.24, ny: 0.24 },
+  ];
+
+  function summonRandomTowerAuto() {
+    ensureBuildPadsInitialized();
+    ensureDesktopIconMazeBuilt();
+    const maxSlots = getMaxTowerSlots();
+    const curCount = getActiveTowerCount();
+    if (curCount >= maxSlots) {
+      const charLv = Math.max(1, Number(rpgState.petLevel || 1));
+      showLiveCoachingToast(`🔒 캐릭터 Lv.${charLv} 타워 배치 수량 (${curCount}/${maxSlots}기) 가득 참! 레벨업 시 배치 수량이 늘어납니다.`);
+      return false;
+    }
+    // 1. Check unlocked empty starter pads first
+    const emptyStarter = buildPads.find((p) => !p.isLocked && !p.type);
+    if (emptyStarter) {
+      return summonRandomTowerAtPad(emptyStarter.id, false);
+    }
+    // 2. Otherwise pick the best available flank spot along the S-Curve Icon Maze
+    const { xMin, yMin, width, height } = getDesktopWorldBounds();
+    for (let i = 0; i < AUTO_MAZE_FLANK_SPOTS.length; i++) {
+      const sp = AUTO_MAZE_FLANK_SPOTS[i];
+      const wx = xMin + width * sp.nx;
+      const wy = yMin + height * sp.ny;
+      if (canPlaceFreeTowerAtWorld(wx, wy)) {
+        return summonRandomTowerAtWorld(wx, wy);
+      }
+    }
+    showLiveCoachingToast('💡 빈 공간이 부족합니다! 기존 타워를 클릭해 진화하거나 합성하세요!');
+    return false;
+  }
+
+  function findMergePartnerForPad(pad) {
+    if (!pad || !pad.type || (pad.level || 0) <= 0 || (pad.level || 0) >= 5) return null;
+    if (combatState.manualPointerDown) {
+      const { xMin, xMax, yMin, yMax } = getDesktopWorldBounds();
+      combatState.manualMoveTarget = {
+        x: THREE.MathUtils.clamp(rayHitPoint.x, xMin + 0.8, xMax - 0.8),
+        y: THREE.MathUtils.clamp(rayHitPoint.y, yMin + 0.6, yMax - 0.9),
+      };
+      combatState.manualMoveClearCd = 4.0;
+    }
+    let best = null;
+    let bestD = 9999;
+    for (let i = 0; i < buildPads.length; i++) {
+      const other = buildPads[i];
+      if (other === pad || other.type !== pad.type || other.level !== pad.level) continue;
+      const d = Math.hypot(other.group.position.x - pad.group.position.x, other.group.position.y - pad.group.position.y);
+      if (d < bestD) {
+        bestD = d;
+        best = other;
+      }
+    }
+    return best;
+  }
+
+  function mergeMatchingTowerForPad(padId) {
+    const pad = buildPads.find((p) => p.id === padId);
+    const partner = findMergePartnerForPad(pad);
+    if (!pad || !partner) {
+      showLiveCoachingToast('⚠️ 필드에 같은 종류·같은 레벨의 파트너 타워가 없습니다!');
+      return false;
+    }
+    const curLv = pad.level || 1;
+    if (curLv >= 5) return false;
+    const evo = getTowerEvolutionChanceInfo(curLv, 'merge', pad.evolvePity || 0);
+    const cost = getTowerBuildDiscountedCost(evo.cost);
+    if ((rpgState.gold || 0) < cost) {
+      showLiveCoachingToast(`⚠️ 골드 부족! 합성 진화에 ${cost}G가 필요합니다.`);
+      return false;
+    }
+
+    rpgState.gold -= cost;
+    spawnRibbonSegment(partner.group.position, pad.group.position, 0xc084fc, 0.36, 0.34, true);
+    spawnShockwaveRing(partner.group.position, 0xc084fc, 1.3);
+
+    if (!rpgState.towerPads) rpgState.towerPads = {};
+    const sameType = pad.type;
+    const spec = getTowerDef(sameType);
+    const succeeded = Math.random() <= evo.finalChance;
+
+    if (succeeded) {
+      const mergedInvested = (pad.investedGold || 0) + (partner.investedGold || 0) + cost;
+      rpgState.towerPads[partner.id] = { type: null, level: 0 };
+      partner.evolvePity = 0;
+      partner.investedGold = 0;
+      buildTowerMeshForPad(partner, null, 0);
+
+      pad.evolvePity = 0;
+      pad.investedGold = mergedInvested;
+      const nextLv = evo.nextLv;
+      rpgState.towerPads[pad.id] = { type: sameType, level: nextLv };
+      buildTowerMeshForPad(pad, sameType, nextLv);
+      triggerTowerJackpotFanfare(pad, nextLv, spec, `✨ 합성 진화 성공(${Math.round(evo.finalChance * 100)}%)`);
+      if (typeof window.emitPpongSync === 'function') {
+        window.emitPpongSync({
+          type: 'tower_pad_action',
+          action: 'merge',
+          padId: pad.id,
+          partnerPadId: partner.id,
+          towerType: sameType,
+          level: nextLv,
+          cost,
+          goldDelta: -cost,
+        });
+      }
+      hideBuildPadPopover();
+    } else {
+      // Keep partner intact on merge failure so players only risk gold + accumulate pity
+      pad.investedGold = (pad.investedGold || 0) + cost;
+      pad.evolvePity = Math.min(0.95, (pad.evolvePity || 0) + evo.pityGain);
+      const nextChance = Math.round(getTowerEvolutionChanceInfo(curLv, 'merge', pad.evolvePity).finalChance * 100);
+      triggerCameraShake(0.14);
+      spawnShockwaveRing(pad.group.position, 0xf43f5e, 1.65);
+      spawnFloatText(`💥 진화 실패! 보정 +${Math.round(evo.pityGain * 100)}% (파트너 유지·다음 ${nextChance}%)`, pad.group.position, '#fb7185', 1.08);
+      showLiveCoachingToast(`💥 [${spec.name}] LV.${evo.nextLv} 합성 진화 실패! 파트너 보존 & 보정 +${Math.round(evo.pityGain * 100)}% 누적!`);
+      if (typeof window.emitPpongSync === 'function') {
+        window.emitPpongSync({
+          type: 'tower_pad_action',
+          action: 'merge_fail',
+          padId: pad.id,
+          partnerPadId: partner.id,
+          towerType: sameType,
+          level: curLv,
+          cost,
+          goldDelta: -cost,
+        });
+      }
+      openBuildPadPopover(pad.id);
+    }
+
+    updateTacticalHudVisibility(true);
+    return true;
+  }
+
+  function autoMergeBestMatchingTowers() {
+    let bestPad = null;
+    let bestLv = 0;
+    for (let i = 0; i < buildPads.length; i++) {
+      const p = buildPads[i];
+      if (p.type && p.level > bestLv && findMergePartnerForPad(p)) {
+        bestLv = p.level;
+        bestPad = p;
+      }
+    }
+    if (!bestPad) {
+      showLiveCoachingToast('💡 합성 가능한 동일 종류·동일 레벨 타워 2기가 없습니다! (단독 진화 돌파를 이용해 보세요)');
+      return false;
+    }
+    return mergeMatchingTowerForPad(bestPad.id);
+  }
+
+  function rerollTowerAtPad(padId) {
+    const pad = buildPads.find((p) => p.id === padId);
+    if (!pad || !pad.type) return false;
+    const lv = pad.level || 1;
+    const cost = getTowerBuildDiscountedCost(18 * lv);
+    if ((rpgState.gold || 0) < cost) {
+      showLiveCoachingToast(`⚠️ 골드 부족! 타워 교체 리롤에 ${cost}G가 필요합니다.`);
+      return false;
+    }
+    rpgState.gold -= cost;
+    const newType = rollRandomTowerType(pad.type);
+    const newSpec = getTowerDef(newType);
+
+    if (!rpgState.towerPads) rpgState.towerPads = {};
+    rpgState.towerPads[pad.id] = { type: newType, level: lv };
+    buildTowerMeshForPad(pad, newType, lv);
+    triggerTowerJackpotFanfare(pad, lv, newSpec, '🎲 타워 교체');
+
+    if (typeof window.emitPpongSync === 'function') {
+      window.emitPpongSync({
+        type: 'tower_pad_action',
+        action: 'reroll',
+        padId: pad.id,
+        towerType: newType,
+        level: lv,
+        cost,
+        goldDelta: -cost,
+      });
+    }
+    openBuildPadPopover(pad.id);
+    updateTacticalHudVisibility(true);
+    return true;
+  }
+
+  function deployExtraFolderBarricade(customX = null, customY = null) {
+    ensureDesktopIconMazeBuilt();
+    const cost = 45;
+    if ((rpgState.gold || 0) < cost) {
+      showLiveCoachingToast(`⚠️ 골드 부족! 📁 새 폴더 방어막 설치에 ${cost}G가 필요합니다.`);
+      return false;
+    }
+    const { xMin, yMin, width, height } = getDesktopWorldBounds();
+    const candidateSpots = [
+      { nx: 0.72, ny: 0.25 },
+      { nx: 0.48, ny: 0.74 },
+      { nx: 0.25, ny: 0.25 },
+      { nx: 0.84, ny: 0.52 },
+      { nx: 0.60, ny: 0.50 },
+      { nx: 0.36, ny: 0.50 },
+    ];
+    let targetNx = null;
+    let targetNy = null;
+    if (customX !== null && customY !== null) {
+      targetNx = THREE.MathUtils.clamp((customX - xMin) / Math.max(1, width), 0.12, 0.88);
+      targetNy = THREE.MathUtils.clamp((customY - yMin) / Math.max(1, height), 0.14, 0.86);
+    } else {
+      const spot = candidateSpots[extraFolderSeq % candidateSpots.length];
+      targetNx = spot.nx;
+      targetNy = spot.ny;
+    }
+    extraFolderSeq += 1;
+    rpgState.gold -= cost;
+    const spec = {
+      id: `extra_folder_${extraFolderSeq}`,
+      nx: targetNx,
+      ny: targetNy,
+      kind: 'folder',
+      label: `📁 새 폴더 (${extraFolderSeq})`,
+      aura: 'range',
+      maxHp: 7,
+      hp: 7,
+      destroyed: false,
+      hitFlashTimer: 0,
+    };
+    const matHelpers = { makeSoftVinylMat, makeDefenseSatinMetalMat, makeDefenseCrystalMat, makeAdditiveHaloMat };
+    const mesh = buildDesktopIconBarricade3D(THREE, matHelpers, spec);
+    mesh.scale.setScalar(0.50);
+    const hpBarMesh = createRoundedPillBarMesh(0.95, 0.14, 0xfbbf24, false);
+    hpBarMesh.position.set(0, 1.38, 0.08);
+    mesh.add(hpBarMesh);
+    const wx = xMin + width * targetNx;
+    const wy = yMin + height * targetNy;
+    mesh.position.set(wx, wy, -0.02);
+    desktopIconMazeGroup.add(mesh);
+    desktopIconBarricades.push({ ...spec, mesh, hpBarMesh, wx, wy, radius: 0.40 });
+    rebuildDynamicDesktopPath();
+
+    spawnShockwaveRing({ x: wx, y: wy }, 0xfbbf24, 1.5);
+    spawnFloatText(`📁 새 폴더 방어막 설치! (내구도 7타 · 사거리+18%)`, { x: wx, y: wy }, '#fde047', 1.08);
+    if (typeof window.emitPpongSync === 'function') {
+      window.emitPpongSync({ type: 'tower_pad_action', action: 'folder_wall', padId: spec.id, cost, goldDelta: -cost });
+    }
+    updateTacticalHudVisibility(true);
+    return true;
+  }
+
+  function randomizeRealDesktopIconsLayout() {
+    ensureDesktopIconMazeBuilt();
+    const { xMin, yMin, width, height } = getDesktopWorldBounds();
+    if (!rpgState.customIconPositions) rpgState.customIconPositions = {};
+    const placed = [];
+    for (let i = 0; i < desktopIconBarricades.length; i++) {
+      const b = desktopIconBarricades[i];
+      let nx = 0.22 + Math.random() * 0.62;
+      let ny = 0.19 + Math.random() * 0.64;
+      for (let att = 0; att < 10; att++) {
+        const tooClose = placed.some((p) => Math.hypot(nx - p.nx, ny - p.ny) < 0.115);
+        if (!tooClose && !(nx < 0.22 && ny < 0.26) && !(nx > 0.78 && ny > 0.74)) break;
+        nx = 0.22 + Math.random() * 0.62;
+        ny = 0.19 + Math.random() * 0.64;
+      }
+      placed.push({ nx, ny });
+      b.nx = Number(nx.toFixed(4));
+      b.ny = Number(ny.toFixed(4));
+      b.wx = xMin + width * b.nx;
+      b.wy = yMin + height * b.ny;
+      b.destroyed = false;
+      b.hp = b.maxHp || 6;
+      if (b.mesh) {
+        b.mesh.visible = true;
+        b.mesh.scale.setScalar(0.50);
+        b.mesh.position.set(b.wx, b.wy, -0.02);
+      }
+      if (b.hpBarMesh) {
+        b.hpBarMesh.visible = true;
+        setPillBarValues(b.hpBarMesh, 1.0, 0, false);
+      }
+      if (b.fileKey) {
+        rpgState.customIconPositions[b.fileKey] = { nx: b.nx, ny: b.ny };
+      }
+    }
+    rebuildDynamicDesktopPath();
+    showLiveCoachingToast('🔀 바탕화면 폴더·파일 방어막 배치가 새롭게 갱신되고 디펜스 길이 재탐색되었습니다!');
+    return desktopIconBarricades.length;
   }
 
   function getDesktopBuildPads() {
@@ -2854,6 +3721,7 @@ export function createWorldRPGDefenseSubsystem(ctx) {
   function updateBuildPadHover(nx, ny) {
     if (combatState.mode !== 'SKIRMISH' && combatState.mode !== 'WAVE_DEFENSE') {
       hoveredPadId = null;
+      draggingDesktopBarricade = null;
       return null;
     }
     ndcVec.set(nx, ny);
@@ -2862,6 +3730,39 @@ export function createWorldRPGDefenseSubsystem(ctx) {
     if (!hasHit) {
       hoveredPadId = null;
       return null;
+    }
+    if (draggingDesktopBarricade && !draggingDesktopBarricade.destroyed) {
+      const { xMin, yMin, width, height } = getDesktopWorldBounds();
+      const newNx = THREE.MathUtils.clamp((rayHitPoint.x - xMin) / Math.max(1, width), 0.16, 0.86);
+      const newNy = THREE.MathUtils.clamp((rayHitPoint.y - yMin) / Math.max(1, height), 0.16, 0.86);
+      draggingDesktopBarricade.nx = Number(newNx.toFixed(4));
+      draggingDesktopBarricade.ny = Number(newNy.toFixed(4));
+      draggingDesktopBarricade.wx = xMin + width * draggingDesktopBarricade.nx;
+      draggingDesktopBarricade.wy = yMin + height * draggingDesktopBarricade.ny;
+      if (draggingDesktopBarricade.mesh) {
+        draggingDesktopBarricade.mesh.position.set(draggingDesktopBarricade.wx, draggingDesktopBarricade.wy, 0.05);
+      }
+      if (!rpgState.customIconPositions) rpgState.customIconPositions = {};
+      if (draggingDesktopBarricade.fileKey) {
+        rpgState.customIconPositions[draggingDesktopBarricade.fileKey] = {
+          nx: draggingDesktopBarricade.nx,
+          ny: draggingDesktopBarricade.ny,
+        };
+      }
+      const nowDrag = Date.now();
+      if (nowDrag - lastDragPathRebuildAt >= 90) {
+        lastDragPathRebuildAt = nowDrag;
+        rebuildDynamicDesktopPath();
+      }
+      return null;
+    }
+    if (combatState.manualPointerDown) {
+      const { xMin, xMax, yMin, yMax } = getDesktopWorldBounds();
+      combatState.manualMoveTarget = {
+        x: THREE.MathUtils.clamp(rayHitPoint.x, xMin + 0.8, xMax - 0.8),
+        y: THREE.MathUtils.clamp(rayHitPoint.y, yMin + 0.6, yMax - 0.9),
+      };
+      combatState.manualMoveClearCd = 4.0;
     }
     let best = null;
     let bestD = 1.28;
@@ -2881,23 +3782,44 @@ export function createWorldRPGDefenseSubsystem(ctx) {
     const pad = buildPads.find((p) => p.id === padId);
     if (!pad) return false;
     if (!rpgState.towerPads) rpgState.towerPads = {};
-    const cur = rpgState.towerPads[padId] || { type: null, level: 0 };
+    const cur = rpgState.towerPads[padId] || { type: pad.type || null, level: pad.level || 0 };
+    const normCurType = normalizeTowerTypeKey(cur.type);
+
+    if (action === 'random_summon') {
+      return summonRandomTowerAtPad(padId, false);
+    }
+    if (action === 'merge') {
+      return mergeMatchingTowerForPad(padId);
+    }
+    if (action === 'reroll') {
+      return rerollTowerAtPad(padId);
+    }
 
     if (action === 'build') {
-      const spec = TOWER_DEFS[towerType];
-      if (!spec || cur.type) return false;
+      const normReqType = normalizeTowerTypeKey(towerType);
+      const spec = getTowerDef(normReqType);
+      if (!spec || normCurType) return false;
+      const maxSlots = getMaxTowerSlots();
+      if (pad.isLocked || getActiveTowerCount() >= maxSlots) {
+        const charLv = Math.max(1, Number(rpgState.petLevel || 1));
+        showLiveCoachingToast(`🔒 캐릭터 Lv.${charLv} 타워 배치 한도 (${getActiveTowerCount()}/${maxSlots}기)! 레벨업 시 배치가 증가합니다.`);
+        return false;
+      }
       const cost = getTowerBuildDiscountedCost(spec.costs[0]);
       if ((rpgState.gold || 0) < cost) {
         showLiveCoachingToast(`⚠️ 골드 부족! ${spec.name} 건설에 ${cost}G 필요`);
         return false;
       }
       rpgState.gold -= cost;
-      rpgState.towerPads[padId] = { type: towerType, level: 1 };
-      buildTowerMeshForPad(pad, towerType, 1);
+      pad.evolvePity = 0;
+      pad.investedGold = cost;
+      rpgState.towerPads[padId] = { type: normReqType, level: 1 };
+      buildTowerMeshForPad(pad, normReqType, 1);
+      const st1 = getTowerStageSpec(normReqType, 1);
       spawnShockwaveRing(pad.group.position, spec.accentHex, 1.35);
-      spawnFloatText(`${spec.icon} ${spec.name} Lv.1 건설!`, pad.group.position, spec.accentCss, 1.05);
+      spawnFloatText(`${spec.icon} ${st1.name} (LV.1) 건설!`, pad.group.position, spec.accentCss, 1.05);
       if (typeof window.emitPpongSync === 'function') {
-        window.emitPpongSync({ type: 'tower_pad_action', action: 'build', padId, towerType, level: 1, cost, goldDelta: -cost });
+        window.emitPpongSync({ type: 'tower_pad_action', action: 'build', padId, towerType: normReqType, level: 1, cost, goldDelta: -cost });
       }
       hideBuildPadPopover();
       updateTacticalHudVisibility(true);
@@ -2905,34 +3827,55 @@ export function createWorldRPGDefenseSubsystem(ctx) {
     }
 
     if (action === 'upgrade') {
-      const spec = TOWER_DEFS[cur.type];
-      if (!spec || (cur.level || 0) >= 5) return false;
-      const nextLv = (cur.level || 1) + 1;
-      const cost = getTowerBuildDiscountedCost(spec.costs[nextLv - 1]);
+      const spec = getTowerDef(normCurType);
+      const curLv = Math.max(1, Math.min(5, cur.level || 1));
+      if (!spec || curLv >= 5) return false;
+      const evo = getTowerEvolutionChanceInfo(curLv, 'solo', pad.evolvePity || 0);
+      const cost = getTowerBuildDiscountedCost(evo.cost);
       if ((rpgState.gold || 0) < cost) {
-        showLiveCoachingToast(`⚠️ 골드 부족! Lv.${nextLv} 업그레이드에 ${cost}G 필요`);
+        showLiveCoachingToast(`⚠️ 골드 부족! LV.${evo.nextLv} 진화 도전에 ${cost}G 필요`);
         return false;
       }
       rpgState.gold -= cost;
-      rpgState.towerPads[padId] = { type: cur.type, level: nextLv };
-      buildTowerMeshForPad(pad, cur.type, nextLv);
-      spawnShockwaveRing(pad.group.position, 0xfde047, 1.5);
-      spawnFloatText(`⬆️ ${spec.name} Lv.${nextLv}!`, pad.group.position, '#fde047', 1.1);
-      if (typeof window.emitPpongSync === 'function') {
-        window.emitPpongSync({ type: 'tower_pad_action', action: 'upgrade', padId, towerType: cur.type, level: nextLv, cost, goldDelta: -cost });
+      pad.investedGold = (pad.investedGold || spec.costs[curLv - 1] || 60) + cost;
+      const succeeded = Math.random() <= evo.finalChance;
+      if (succeeded) {
+        pad.evolvePity = 0;
+        const nextLv = evo.nextLv;
+        rpgState.towerPads[padId] = { type: normCurType, level: nextLv };
+        buildTowerMeshForPad(pad, normCurType, nextLv);
+        triggerTowerJackpotFanfare(pad, nextLv, spec, `⬆️ 진화 성공(${Math.round(evo.finalChance * 100)}%)`);
+        if (typeof window.emitPpongSync === 'function') {
+          window.emitPpongSync({ type: 'tower_pad_action', action: 'upgrade', padId, towerType: normCurType, level: nextLv, cost, goldDelta: -cost });
+        }
+        if (nextLv >= 5) hideBuildPadPopover();
+        else openBuildPadPopover(padId);
+      } else {
+        pad.evolvePity = Math.min(0.95, (pad.evolvePity || 0) + evo.pityGain);
+        const nextChance = Math.round(getTowerEvolutionChanceInfo(curLv, 'solo', pad.evolvePity).finalChance * 100);
+        triggerCameraShake(0.14);
+        spawnShockwaveRing(pad.group.position, 0xf43f5e, 1.5);
+        spawnFloatText(`💥 진화 실패! 보정 +${Math.round(evo.pityGain * 100)}% (다음 ${nextChance}%)`, pad.group.position, '#fb7185', 1.05);
+        showLiveCoachingToast(`💥 [${spec.name}] LV.${evo.nextLv} 진화 실패! 실패 보정 +${Math.round(evo.pityGain * 100)}% 누적!`);
+        if (typeof window.emitPpongSync === 'function') {
+          window.emitPpongSync({ type: 'tower_pad_action', action: 'upgrade_fail', padId, towerType: normCurType, level: curLv, cost, goldDelta: -cost });
+        }
+        openBuildPadPopover(padId);
       }
-      hideBuildPadPopover();
       updateTacticalHudVisibility(true);
       return true;
     }
 
     if (action === 'sell') {
-      const spec = TOWER_DEFS[cur.type];
+      const spec = getTowerDef(normCurType);
       if (!spec) return false;
-      let totalSpent = 0;
-      for (let i = 0; i < (cur.level || 1); i++) totalSpent += spec.costs[i] || 100;
-      const refund = Math.round(totalSpent * 0.70);
+      let fallbackSpent = 0;
+      for (let i = 0; i < (cur.level || 1); i++) fallbackSpent += spec.costs[i] || 100;
+      const invested = (pad.investedGold || 0) > 0 ? Math.min(fallbackSpent, pad.investedGold) : fallbackSpent;
+      const refund = Math.round(invested * 0.70);
       rpgState.gold += refund;
+      pad.evolvePity = 0;
+      pad.investedGold = 0;
       rpgState.towerPads[padId] = { type: null, level: 0 };
       buildTowerMeshForPad(pad, null, 0);
       spawnFloatText(`💰 +${refund}G 회수`, pad.group.position, '#fbbf24', 1.0);
@@ -2956,58 +3899,84 @@ export function createWorldRPGDefenseSubsystem(ctx) {
     const proj = pad.group.position.clone().project(camera);
     const sx = (proj.x * 0.5 + 0.5) * (window.innerWidth || 1920);
     const sy = (-proj.y * 0.5 + 0.5) * (window.innerHeight || 1080);
-    const left = Math.max(16, Math.min((window.innerWidth || 1920) - 316, sx + 18));
-    const top = Math.max(16, Math.min((window.innerHeight || 1080) - 380, sy - 125));
+    const left = Math.max(16, Math.min((window.innerWidth || 1920) - 328, sx + 18));
+    const top = Math.max(16, Math.min((window.innerHeight || 1080) - 430, sy - 135));
 
     const gold = Math.floor(rpgState.gold || 0);
     lastPopoverGold = gold;
     const tInfo = getTypingLevelInfo();
     const tDiscountBadge = tInfo.upgradeDiscount > 0 ? ' <span style="color:#4ade80;font-size:10px;">(-8% 할인)</span>' : '';
     const TARGET_LABELS = { first: '🎯 선두 우선', strong: '💪 고체력 우선', support: '🚩 주술·원거리', shield: '🛡️ 방패병 우선' };
+    const maxSlots = getMaxTowerSlots();
+    const curSlots = getActiveTowerCount();
 
     if (!pad.type) {
       pad.previewRange = TOWER_DEFS.ballista.range;
       if (pad.rangeField) pad.rangeField.scale.setScalar(pad.previewRange);
       if (pad.rangeFieldMat?.uniforms?.uColor) pad.rangeFieldMat.uniforms.uColor.value.setHex(TOWER_DEFS.ballista.accentHex);
 
-      let btnsHtml = '';
-      Object.values(TOWER_DEFS).forEach((spec) => {
-        const wsFloorLv = Math.max(1, Math.min(5, parseInt((rpgState.turrets && rpgState.turrets[spec.key]) || 0, 10) > 1 ? 2 : 1));
+      const gachaCost = getRandomSummonCost();
+      const slotFull = pad.isLocked || curSlots >= maxSlots;
+      const gachaDis = (gold < gachaCost || slotFull) ? 'disabled' : '';
+      let btnsHtml = `<button class="def-pad-btn" data-act="random_summon" style="grid-column:1 / -1;background:linear-gradient(165deg,rgba(124,58,237,0.52),rgba(30,41,59,0.9));border-color:rgba(250,204,21,0.65);" ${gachaDis}>`
+        + `<span style="color:#fef08a;font-size:12px;">🎲 오피스 랜덤 타워 소환 (LV.1~LV.2)</span>`
+        + `<span style="color:${slotFull ? '#f87171' : (gold >= gachaCost ? '#4ade80' : '#f87171')};font-size:10.5px;">${slotFull ? `🔒 캐릭 Lv.${tInfo.level} 한도 (${curSlots}/${maxSlots}기)` : `${gachaCost}G · 배치 가능 (${curSlots}/${maxSlots}기)`}</span>`
+        + `</button>`;
+
+      OFFICE_TOWER_KEYS.forEach((tk) => {
+        const spec = TOWER_DEFS[tk];
+        const st1 = getTowerStageSpec(tk, 1);
         const cost = getTowerBuildDiscountedCost(spec.costs[0]);
-        const disabled = gold < cost ? 'disabled' : '';
-        const lvTag = wsFloorLv > 1 ? ` · Lv.${wsFloorLv} 연구` : '';
+        const disabled = (gold < cost || slotFull) ? 'disabled' : '';
         btnsHtml += `<button class="def-pad-btn" data-act="build" data-type="${spec.key}" ${disabled}>`
-          + `<span>${spec.icon} ${spec.name}${lvTag}</span>`
-          + `<span style="color:${gold >= cost ? '#fbbf24' : '#f87171'};font-size:10px;">${cost}G · ${spec.role}</span>`
+          + `<span>${spec.icon} ${spec.name}</span>`
+          + `<span style="color:${gold >= cost && !slotFull ? '#fbbf24' : '#f87171'};font-size:10px;">${cost}G · LV.1 ${st1.name.slice(0, 10)}</span>`
           + `</button>`;
       });
       pop.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;">`
-        + `<span style="font-size:12.5px;font-weight:900;color:#fde047;">🏗️ ${pad.label}${tDiscountBadge}</span>`
+        + `<span style="font-size:12.5px;font-weight:900;color:#fde047;">🗼 ${pad.label} (${curSlots}/${maxSlots}기)${tDiscountBadge}</span>`
         + `<button id="pad-pop-close" style="background:none;border:none;color:#94a3b8;font-size:14px;cursor:pointer;">✕</button></div>`
-        + `<div style="font-size:10.5px;color:#cbd5e1;margin-top:2px;">건설할 포탑 선택 · 마우스 오버 시 사거리 표시 (보유 ${gold}G)</div>`
+        + `<div style="font-size:10.5px;color:#cbd5e1;margin-top:2px;">캐릭터 레벨 상승 시 최대 타워 수량 확장 (현재 Lv.${tInfo.level} = ${maxSlots}기)</div>`
         + `<div class="def-pad-grid">${btnsHtml}</div>`;
     } else {
       pad.previewRange = 0;
-      const spec = TOWER_DEFS[pad.type];
+      const spec = getTowerDef(pad.type);
       const lv = pad.level || 1;
-      const effRange = getEffectiveTowerRange(pad.type, lv);
+      const stInfo = getTowerStageSpec(spec.key, lv);
+      const nextStInfo = lv < 5 ? getTowerStageSpec(spec.key, lv + 1) : null;
+      const effRange = getEffectiveTowerRange(spec.key, lv, pad);
       if (pad.rangeField) pad.rangeField.scale.setScalar(effRange);
       const dmg = Math.round(combatState.heroAtk * spec.dmgMult[lv - 1] * (tInfo.towerDmgMult || 1.0));
-      const upCost = lv < 5 ? getTowerBuildDiscountedCost(spec.costs[lv]) : 0;
+      const soloEvo = lv < 5 ? getTowerEvolutionChanceInfo(lv, 'solo', pad.evolvePity || 0) : null;
+      const mergeEvo = lv < 5 ? getTowerEvolutionChanceInfo(lv, 'merge', pad.evolvePity || 0) : null;
+      const upCost = soloEvo ? getTowerBuildDiscountedCost(soloEvo.cost) : 0;
+      const mergeCost = mergeEvo ? getTowerBuildDiscountedCost(mergeEvo.cost) : 0;
+      const rerollCost = getTowerBuildDiscountedCost(18 * lv);
+      const mergePartner = findMergePartnerForPad(pad);
       let totalSpent = 0;
       for (let i = 0; i < lv; i++) totalSpent += spec.costs[i] || 100;
       const refund = Math.round(totalSpent * 0.70);
       const curMode = pad.targetMode || 'first';
+      const starBadge = STAR_TIER_NAMES[lv] || `LV.${lv}`;
+      const pityTxt = (pad.evolvePity || 0) > 0 ? ` <span style="color:#4ade80;">(보정+${Math.round(pad.evolvePity * 100)}%)</span>` : '';
+
       pop.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;">`
-        + `<span style="font-size:12.5px;font-weight:900;color:${spec.accentCss};">${spec.icon} ${spec.name} Lv.${lv}${tDiscountBadge}</span>`
+        + `<span style="font-size:12.5px;font-weight:900;color:${spec.accentCss};">${spec.icon} ${spec.name} [${starBadge}]${tDiscountBadge}</span>`
         + `<button id="pad-pop-close" style="background:none;border:none;color:#94a3b8;font-size:14px;cursor:pointer;">✕</button></div>`
-        + `<div style="font-size:10.5px;color:#cbd5e1;margin:4px 0;">공격 ${dmg} · 공속 ${spec.rate[lv - 1].toFixed(2)}/s · 사거리 ${effRange.toFixed(1)}</div>`
+        + `<div style="font-size:11px;font-weight:700;color:#fef08a;margin-top:2px;">${stInfo.name}${pityTxt}</div>`
+        + `<div style="font-size:10px;color:#cbd5e1;margin:3px 0 5px;">공격 ${dmg} · 공속 ${spec.rate[lv - 1].toFixed(2)}/s · 사거리 ${effRange.toFixed(1)} · ${stInfo.desc}</div>`
         + `<button id="pad-target-cycle" class="def-pad-btn" style="width:100%;margin-bottom:6px;flex-direction:row;justify-content:space-between;align-items:center;">`
         + `<span style="font-size:10.5px;color:#93c5fd;">조준 우선순위</span><span style="font-size:10.5px;font-weight:800;color:#f8fafc;">${TARGET_LABELS[curMode] || TARGET_LABELS.first} ↻</span></button>`
         + `<div class="def-pad-grid">`
-        + (lv < 5
-          ? `<button class="def-pad-btn" data-act="upgrade" ${gold < upCost ? 'disabled' : ''}><span>⬆️ Lv.${lv + 1} 강화</span><span style="color:${gold >= upCost ? '#fbbf24' : '#f87171'};font-size:10px;">${upCost}G</span></button>`
-          : `<button class="def-pad-btn" disabled><span>👑 MAX</span><span style="color:#fde047;font-size:10px;">최고 단계</span></button>`)
+        + `<button class="def-pad-btn" data-act="merge" style="border-color:rgba(192,132,252,0.55);background:rgba(88,28,135,0.45);" ${(!mergePartner || !mergeEvo || gold < mergeCost) ? 'disabled' : ''}>`
+        + `<span style="color:#e9d5ff;">✨ 합성 진화 (${mergeEvo ? `${Math.round(mergeEvo.finalChance * 100)}%` : 'MAX'})</span>`
+        + `<span style="color:${mergePartner && gold >= mergeCost ? '#4ade80' : '#94a3b8'};font-size:10px;">${mergePartner && mergeEvo ? `${mergeCost}G → LV.${mergeEvo.nextLv} 진화` : (lv >= 5 ? '최고 진화 완료' : '동일 LV 타워 1기 필요')}</span></button>`
+        + `<button class="def-pad-btn" data-act="upgrade" style="border-color:rgba(250,204,21,0.55);" ${(!soloEvo || gold < upCost) ? 'disabled' : ''}>`
+        + `<span style="color:#fef08a;">🔥 ${soloEvo ? `LV.${soloEvo.nextLv} 단독 진화 (${Math.round(soloEvo.finalChance * 100)}%)` : '👑 MAX 진화'}</span>`
+        + `<span style="color:${soloEvo ? (gold >= upCost ? '#fbbf24' : '#f87171') : '#fde047'};font-size:10px;">${soloEvo ? `${upCost}G → ${nextStInfo ? nextStInfo.name : ''}` : 'LV.5 최종형 달성!'}</span></button>`
+        + `<button class="def-pad-btn" data-act="reroll" style="border-color:rgba(56,189,248,0.45);" ${gold < rerollCost ? 'disabled' : ''}>`
+        + `<span style="color:#bae6fd;">🎲 타워 종류 교체</span>`
+        + `<span style="color:${gold >= rerollCost ? '#38bdf8' : '#f87171'};font-size:10px;">${rerollCost}G (동일 LV 유지)</span></button>`
         + `<button class="def-pad-btn" data-act="sell"><span>💥 철거 판매</span><span style="color:#4ade80;font-size:10px;">+${refund}G</span></button>`
         + `</div>`;
     }
@@ -3016,16 +3985,26 @@ export function createWorldRPGDefenseSubsystem(ctx) {
     pop.style.top = `${Math.round(top)}px`;
     pop.style.display = 'block';
 
-    const btnClose = pop.querySelector('#pad-pop-close');
-    if (btnClose) btnClose.onclick = () => hideBuildPadPopover();
-    const btnCycle = pop.querySelector('#pad-target-cycle');
-    if (btnCycle) {
-      btnCycle.onclick = () => {
-        const order = ['first', 'strong', 'support', 'shield'];
-        pad.targetMode = order[(order.indexOf(pad.targetMode || 'first') + 1) % order.length];
-        openBuildPadPopover(padId);
+    const bindPopAct = (el, fn) => {
+      if (!el) return;
+      let lastTs = 0;
+      const run = (ev) => {
+        if (ev) ev.stopPropagation();
+        if (el.disabled) return;
+        const now = Date.now();
+        if (now - lastTs < 180) return;
+        lastTs = now;
+        fn();
       };
-    }
+      el.onpointerdown = run;
+      el.onclick = run;
+    };
+    bindPopAct(pop.querySelector('#pad-pop-close'), () => hideBuildPadPopover());
+    bindPopAct(pop.querySelector('#pad-target-cycle'), () => {
+      const order = ['first', 'strong', 'support', 'shield'];
+      pad.targetMode = order[(order.indexOf(pad.targetMode || 'first') + 1) % order.length];
+      openBuildPadPopover(padId);
+    });
     pop.querySelectorAll('.def-pad-btn[data-act]').forEach((btn) => {
       const act = btn.getAttribute('data-act');
       const tp = btn.getAttribute('data-type');
@@ -3037,9 +4016,9 @@ export function createWorldRPGDefenseSubsystem(ctx) {
           if (pad.rangeFieldMat?.uniforms?.uColor) pad.rangeFieldMat.uniforms.uColor.value.setHex(TOWER_DEFS[tp].accentHex);
         };
       }
-      btn.onclick = () => {
+      bindPopAct(btn, () => {
         applyPadTowerAction(act, padId, tp);
-      };
+      });
     });
     return true;
   }
@@ -3062,9 +4041,10 @@ export function createWorldRPGDefenseSubsystem(ctx) {
     const pads = Object.values(rpgState.towerPads || {});
     let towerPower = 0;
     pads.forEach((p) => {
-      if (p && p.type && TOWER_DEFS[p.type]) {
+      const def = p && p.type ? getTowerDef(p.type) : null;
+      if (p && def) {
         const lv = Math.max(1, Math.min(5, p.level || 1));
-        towerPower += combatState.heroAtk * (tInfo.towerDmgMult || 1.0) * TOWER_DEFS[p.type].dmgMult[lv - 1] * TOWER_DEFS[p.type].rate[lv - 1] * 0.85;
+        towerPower += combatState.heroAtk * (tInfo.towerDmgMult || 1.0) * def.dmgMult[lv - 1] * def.rate[lv - 1] * 0.85;
       }
     });
     const barBonus = (rpgState.turrets?.barricade || 0) * 18;
@@ -3081,19 +4061,19 @@ export function createWorldRPGDefenseSubsystem(ctx) {
     const dmgSrc = tel.dmgBySource || {};
     const takenSrc = tel.damageTakenBySource || {};
     const w = Math.max(1, combatState.wave || 1);
-    const pads = Object.values(rpgState.towerPads || {});
-    const emptyPads = pads.filter((p) => !p || !p.type).length;
-    const totalPadsPower = pads.filter((p) => p && p.type).length;
+    const maxSlots = getMaxTowerSlots();
+    const activeTowers = getActiveTowerCount();
+    const emptyPads = Math.max(0, maxSlots - activeTowers);
     const enh = Math.max(0, rpgState.weaponEnhance || 0);
     const gold = Math.floor(rpgState.gold || 0);
     const diag = [];
 
-    if (emptyPads >= 2 && gold >= 120) {
+    if (emptyPads >= 1 && gold >= 80) {
       diag.push({
         severity: 95,
-        title: `비어있는 포탑 슬롯 방치 (${emptyPads}/5칸 비어있음)`,
-        detail: `보유 ${gold.toLocaleString()}G로 패드를 클릭해 즉시 포탑을 건설할 수 있었습니다.`,
-        badge: '🗼 포탑 추가 건설',
+        title: `빈 타워 슬롯 방치 (${activeTowers}/${maxSlots}기 배치)`,
+        detail: `보유 ${gold.toLocaleString()}G로 랜덤 소환 또는 타워 진화를 진행할 수 있습니다.`,
+        badge: '🗼 타워 배치 확장',
         ctaLabel: '🗼 포탑 관리',
         action: 'towers',
       });
@@ -3118,24 +4098,24 @@ export function createWorldRPGDefenseSubsystem(ctx) {
         action: 'towers',
       });
     }
-    const frostBuilt = pads.some((p) => p && p.type === 'frost');
+    const frostBuilt = buildPads.some((p) => p && p.type === 'frost');
     if (!frostBuilt && ((takenSrc.vanguard || 0) > 120 || (takenSrc.support_shaman || 0) > 40)) {
       diag.push({
         severity: 80,
-        title: '감속·치유저지(서리 프리즘) 미배치',
-        detail: '돌격병 러시 및 주술사 회복을 늦추는 ❄️ 서리 프리즘 건설이 효과적입니다.',
-        badge: '❄️ 서리 포탑 추천',
+        title: '칼퇴 알람탑(감속·치유저지) 미배치',
+        detail: '러시 및 회복을 끊는 ⏰ 칼퇴 알람탑 건설·진화가 효과적입니다.',
+        badge: '⏰ 알람탑 추천',
         ctaLabel: '🗼 포탑 관리',
         action: 'towers',
       });
     }
-    const pierceBuilt = pads.some((p) => p && (p.type === 'arc' || p.type === 'sniper'));
+    const pierceBuilt = buildPads.some((p) => p && (p.type === 'arc' || p.type === 'cannon'));
     if (!pierceBuilt && ((takenSrc.shield_tank || 0) > 90 || (takenSrc.boss || 0) > 120)) {
       diag.push({
         severity: 78,
-        title: '중장갑/보스 관통 화력 부족',
-        detail: '방패병·보스 상대로는 ⚡ 번개 파일런 또는 🎯 별빛 스나이퍼가 핵심입니다.',
-        badge: '⚡/🎯 관통 포탑',
+        title: '중장갑/보스 관통·폭발 화력 부족',
+        detail: '방패병·보스 상대로는 📩 사직서 박격포 및 🚌 칼퇴 셔틀버스 진화가 핵심입니다.',
+        badge: '📩/🚌 타워 진화',
         ctaLabel: '🗼 포탑 관리',
         action: 'towers',
       });
@@ -3173,11 +4153,11 @@ export function createWorldRPGDefenseSubsystem(ctx) {
       });
     }
 
-    if (diag.length < 3 && totalPadsPower < 5) {
+    if (diag.length < 3 && activeTowers < maxSlots) {
       diag.push({
         severity: 62,
-        title: `빈 방어 패드 활용 (${totalPadsPower}/5칸 배치됨)`,
-        detail: '빈 패드를 클릭해 ❄️ 서리·⚡ 번개·🎯 스나이퍼 조합을 완성하면 시너지가 극대화됩니다.',
+        title: `빈 방어 패드 활용 (${activeTowers}/${maxSlots}기 배치됨)`,
+        detail: '빈 패드를 클릭하거나 [R] 랜덤 소환으로 ☕에스프레소·⏰알람탑·📩박격포·🚌셔틀 4종 시너지를 완성하세요.',
         badge: '🗼 포탑 확장',
         ctaLabel: '🗼 포탑 관리',
         action: 'towers',
@@ -3283,10 +4263,9 @@ export function createWorldRPGDefenseSubsystem(ctx) {
     const handleAct = (act) => {
       hideDefenseDefeatReport();
       if (act === 'retry') {
+        startWaveDefense(diag.wave);
         if (typeof window.emitPpongSync === 'function') {
-          window.emitPpongSync({ type: 'retry_wave', wave: diag.wave });
-        } else {
-          startWaveDefense(diag.wave);
+          window.emitPpongSync({ type: 'defeat_action', action: 'retry_wave', wave: diag.wave });
         }
       } else {
         stopCombatAndDefense();
@@ -3295,14 +4274,24 @@ export function createWorldRPGDefenseSubsystem(ctx) {
         }
       }
     };
-    const btnClose = rep.querySelector('#def-rep-close');
-    const btnDismiss = rep.querySelector('#def-rep-dismiss');
-    const btnRetry = rep.querySelector('#def-rep-retry');
-    if (btnClose) btnClose.onclick = () => handleAct('close');
-    if (btnDismiss) btnDismiss.onclick = () => handleAct('close');
-    if (btnRetry) btnRetry.onclick = () => handleAct('retry');
+    const bindRepBtn = (el, actName) => {
+      if (!el) return;
+      let lastTs = 0;
+      const run = (ev) => {
+        if (ev) ev.stopPropagation();
+        const now = Date.now();
+        if (now - lastTs < 180) return;
+        lastTs = now;
+        handleAct(actName);
+      };
+      el.onpointerdown = run;
+      el.onclick = run;
+    };
+    bindRepBtn(rep.querySelector('#def-rep-close'), 'close');
+    bindRepBtn(rep.querySelector('#def-rep-dismiss'), 'close');
+    bindRepBtn(rep.querySelector('#def-rep-retry'), 'retry');
     rep.querySelectorAll('[data-defeat-act]').forEach((b) => {
-      b.onclick = () => handleAct(b.getAttribute('data-defeat-act'));
+      bindRepBtn(b, b.getAttribute('data-defeat-act'));
     });
   }
 
@@ -4101,6 +5090,10 @@ export function createWorldRPGDefenseSubsystem(ctx) {
   }
 
   function updateEnemyAnimationSystem(e, dt, elapsed, isMoving, spdMult, lookDx, lookDy, lookDist) {
+    if (e && e.isOfficeEnemy && e.officeRig) {
+      updateSecretOfficeEnemyAnimation(e, dt, elapsed, isMoving, spdMult, lookDx, lookDy, lookDist);
+      return;
+    }
     const fsm = e.animFsm;
     if (!fsm || !fsm.mixer) {
       if (e.portalPlaceholder) {
@@ -4267,41 +5260,48 @@ export function createWorldRPGDefenseSubsystem(ctx) {
 
   let monsterSpawnCounter = 0;
 
-  function createEnemyGlbHolder(spec, isBoss = false, forcedRoleKey = null) {
+  function createEnemyGlbHolder(spec, isBoss = false, forcedRoleKey = null, forcedOfficeId = null) {
     const seq = monsterSpawnCounter++;
-    const roleKey = isBoss ? 'boss' : (forcedRoleKey || pickEnemyTacticalRole(combatState.wave || 1, seq));
+    const officeSpec = pickSecretOfficeEnemySpec(
+      isBoss ? 'boss' : (forcedRoleKey || pickEnemyTacticalRole(combatState.wave || 1, seq)),
+      isBoss,
+      seq,
+      forcedOfficeId
+    );
+    const roleKey = isBoss ? 'boss' : (officeSpec.roleKey || forcedRoleKey || 'vanguard');
     const roleSpec = TACTICAL_ROLE_SPECS[roleKey] || TACTICAL_ROLE_SPECS.vanguard;
-    const profile = pickEnemyAssetProfile(spec.bracket || 0, roleKey, isBoss, seq);
 
     const modelHolder = new THREE.Group();
     const actionWrap = new THREE.Group();
     modelHolder.add(actionWrap);
 
-    const riftMat = new THREE.MeshBasicMaterial({ color: isBoss ? 0xf43f5e : spec.rimHex, transparent: true, opacity: 0.78, side: THREE.DoubleSide, depthWrite: false, toneMapped: false });
-    const riftMesh = new THREE.Mesh(SHARED_GEO.orbRing, riftMat);
-    riftMesh.position.y = 0.55;
-    actionWrap.add(riftMesh);
+    const matHelpers = { makeSoftVinylMat, makeDefenseSatinMetalMat, makeDefenseCrystalMat, makeAdditiveHaloMat };
+    const built = buildSecretOfficeEnemy3D(THREE, matHelpers, officeSpec, isBoss);
+    actionWrap.add(built.root);
 
     const enemyObj = {
+      isOfficeEnemy: true,
+      officeSpec,
+      officeRig: built.officeRig,
       modelHolder,
       actionWrap,
-      portalPlaceholder: riftMesh,
-      profile,
+      portalPlaceholder: null,
+      profile: { targetHeight: built.actualHeight, hitFrameRatio: 0.42 },
       roleKey,
       roleSpec,
-      clonedRoot: null,
-      normWrap: null,
+      clonedRoot: built.root,
+      normWrap: built.root,
       rigBones: {},
       allBones: [],
       animFsm: null,
       propsWrap: null,
       propBindings: [],
-      shieldMesh: null,
+      shieldMesh: built.shieldMesh || null,
       floatingOrb: null,
       shamanTotem: null,
-      bodyMats: [],
-      ownedPropMats: [riftMat],
-      hitFrameRatio: profile.hitFrameRatio || 0.45,
+      bodyMats: built.bodyMats || [],
+      ownedPropMats: built.ownedPropMats || [],
+      hitFrameRatio: 0.42,
       pendingAttackHit: false,
       attackFallbackTimer: 0,
       onAttackHitCallback: null,
@@ -4311,45 +5311,10 @@ export function createWorldRPGDefenseSubsystem(ctx) {
       enrageRoarTimer: 0,
       telegraphCastTimer: 0,
       disposed: false,
-      height: profile.targetHeight || 1.55,
+      height: built.actualHeight || 1.58,
     };
 
-    const rolePropUrls = roleKey === 'vanguard'
-      ? [ENEMY_GEAR_PROP_URLS.sword, ENEMY_GEAR_PROP_URLS.shield_celtic]
-      : roleKey === 'shield_tank'
-        ? [ENEMY_GEAR_PROP_URLS.hammer, ENEMY_GEAR_PROP_URLS.shield_heater]
-        : roleKey === 'arcane_ranger'
-          ? [ENEMY_GEAR_PROP_URLS.spear, ENEMY_GEAR_PROP_URLS.sword, ENEMY_GEAR_PROP_URLS.bow]
-          : roleKey === 'support_shaman'
-            ? [ENEMY_GEAR_PROP_URLS.scythe, ENEMY_GEAR_PROP_URLS.bow]
-            : Object.values(ENEMY_GEAR_PROP_URLS);
-    const reqUrls = [profile.url, ...rolePropUrls];
-    if (profile.rigFamily === 'Rig_Medium') {
-      reqUrls.push(ENEMY_ANIM_PACK_URLS.rig_medium_move, ENEMY_ANIM_PACK_URLS.rig_medium_melee, ENEMY_ANIM_PACK_URLS.rig_medium_ranged, ENEMY_ANIM_PACK_URLS.rig_medium_general);
-    } else if (profile.rigFamily === 'Rig_Large') {
-      reqUrls.push(ENEMY_ANIM_PACK_URLS.rig_large_move, ENEMY_ANIM_PACK_URLS.rig_large_melee, ENEMY_ANIM_PACK_URLS.rig_large_general);
-    }
-
-    const allCached = GLB_RESOLVED_CACHE.has(profile.url) && reqUrls.every((u) => GLB_RESOLVED_CACHE.has(u));
-    if (allCached) {
-      mountGlbRigIntoEnemy(enemyObj, GLB_RESOLVED_CACHE.get(profile.url), profile, spec, roleKey, isBoss);
-    } else {
-      Promise.all(reqUrls.map((u) => loadGlbTemplateCached(u))).then((res) => {
-        if (enemyObj.disposed) return;
-        const primaryTpl = res[0];
-        if (primaryTpl) {
-          mountGlbRigIntoEnemy(enemyObj, primaryTpl, profile, spec, roleKey, isBoss);
-        } else if (profile.fallbackUrl) {
-          loadGlbTemplateCached(profile.fallbackUrl).then((fbTpl) => {
-            if (!enemyObj.disposed && fbTpl) {
-              const fbProfile = { ...profile, rigFamily: 'Self', isQuadruped: profile.fallbackUrl.includes('Fox') };
-              mountGlbRigIntoEnemy(enemyObj, fbTpl, fbProfile, spec, roleKey, isBoss);
-            }
-          });
-        }
-      });
-    }
-
+    updateSecretOfficeEnemyAnimation(enemyObj, 0.016, 0, true, 1.0, 0, 0, 1.0);
     return enemyObj;
   }
 
@@ -4370,6 +5335,40 @@ export function createWorldRPGDefenseSubsystem(ctx) {
   heroBackQuiverGroup.name = 'HeroBackQuiver';
   heroBackQuiverGroup.visible = false;
   worldRoot.add(heroBackQuiverGroup);
+
+  // Kingshot Hero King Crown + Royal Blue Cape attached during defense
+  const heroCrownGroup = new THREE.Group();
+  heroCrownGroup.name = 'HeroKingshotCrown';
+  heroCrownGroup.visible = false;
+  {
+    const crownGoldMat = makeDefenseSatinMetalMat({ color: 0xfacc15, roughness: 0.22, metalness: 0.82 });
+    const crownRim = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.20, 0.14, 12), crownGoldMat);
+    heroCrownGroup.add(crownRim);
+    for (let k = 0; k < 5; k++) {
+      const a = (k * Math.PI * 2) / 5;
+      const tip = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.14, 6), crownGoldMat);
+      tip.position.set(Math.cos(a) * 0.21, 0.12, Math.sin(a) * 0.21);
+      heroCrownGroup.add(tip);
+    }
+  }
+  worldRoot.add(heroCrownGroup);
+
+  const heroCapeGroup = new THREE.Group();
+  heroCapeGroup.name = 'HeroKingshotCape';
+  heroCapeGroup.visible = false;
+  {
+    const capeMat = new THREE.MeshLambertMaterial({ color: 0x1d4ed8, side: THREE.DoubleSide });
+    const capeMesh = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.72, 0.06), capeMat);
+    capeMesh.position.set(0, -0.30, -0.18);
+    capeMesh.rotation.x = 0.22;
+    heroCapeGroup.add(capeMesh);
+  }
+  worldRoot.add(heroCapeGroup);
+
+  function ensureHeroRoyalGearVisible(vis) {
+    heroCrownGroup.visible = Boolean(vis);
+    heroCapeGroup.visible = Boolean(vis);
+  }
 
   let gunMuzzleFlashMesh = null;
 
@@ -4730,9 +5729,14 @@ export function createWorldRPGDefenseSubsystem(ctx) {
   const activeMeteors = [];
   const activeParticles = [];
   const activeFloatTexts = [];
+  const activeGoldCoins = [];
 
   const combatState = {
     mode: 'PEACE',
+    opaqueTerrain: true,
+    manualMoveTarget: null,
+    manualPointerDown: false,
+    manualMoveClearCd: 0,
     wave: 1,
     bossSpawnedThisWave: false,
     enemiesToSpawn: 0,
@@ -4775,6 +5779,9 @@ export function createWorldRPGDefenseSubsystem(ctx) {
     selectedPadId: null,
     hudThrottleTimer: 0,
     smiteCooldown: 0,
+    smiteComboCount: 0,
+    smiteComboTimer: 0,
+    waveTotalCount: 24,
     telegraphClickCd: 0,
     bentoCooldown: 0,
     heroInvulnTimer: 0,
@@ -4810,7 +5817,7 @@ export function createWorldRPGDefenseSubsystem(ctx) {
 
   function getDesktopWorldBounds() {
     const aspect = Math.max(0.55, (window.innerWidth || 1920) / Math.max(1, window.innerHeight || 1080));
-    const camZ = combatState.mode === 'PEACE' ? NORMAL_CAMERA_POS.z : DEFENSE_CAMERA_POS.z;
+    const camZ = DEFENSE_CAMERA_POS.z;
     const fovRad = THREE.MathUtils.degToRad(camera?.fov || 27);
     const halfH = camZ * Math.tan(fovRad * 0.5);
     const halfW = halfH * aspect;
@@ -4822,23 +5829,23 @@ export function createWorldRPGDefenseSubsystem(ctx) {
     const width = xMax - xMin;
     const height = yMax - yMin;
 
-    const baseX = xMin + width * 0.045;
-    const baseY = yMin + height * 0.055;
+    const baseX = xMin + width * 0.78;
+    const baseY = yMin + height * 0.25;
 
     return { xMin, xMax, yMin, yMax, width, height, baseX, baseY };
   }
 
   function getDesktopDirectionalSpawnPoint(zoneIdx = null) {
-    const { xMin, xMax, yMin, yMax, width, height } = getDesktopWorldBounds();
-    const zone = zoneIdx !== null ? ((zoneIdx % 4 + 4) % 4) : Math.floor(Math.random() * 4);
-    const rand = (a, b) => a + Math.random() * (b - a);
-    const padX = width * 0.05;
-    const padY = height * 0.09;
-
-    if (zone === 0) return { x: rand(xMin + width * 0.25, xMax - width * 0.16), y: yMax - padY * 1.35, zone };
-    if (zone === 1) return { x: rand(xMax - width * 0.20, xMax - padX), y: rand(yMin + height * 0.60, yMax - padY * 1.2), zone };
-    if (zone === 2) return { x: xMax - padX, y: rand(yMin + height * 0.28, yMin + height * 0.64), zone };
-    return { x: rand(xMin + width * 0.48, xMax - padX), y: rand(yMin + padY, yMin + height * 0.26), zone };
+    const { xMin, yMin, width, height } = getDesktopWorldBounds();
+    const zone = zoneIdx !== null ? ((zoneIdx % 4 + 4) % 4) : 0;
+    const wp0 = (dynamicCorridorWaypoints && dynamicCorridorWaypoints[0]) || MAZE_CORRIDOR_WAYPOINTS[0] || { nx: 0.14, ny: 0.94 };
+    const laneJitter = (((monsterSpawnCounter % 5) - 2) * 0.24);
+    const depthJitter = ((((monsterSpawnCounter >> 2) % 3) - 1) * 0.18);
+    return {
+      x: xMin + width * wp0.nx + laneJitter,
+      y: yMin + height * wp0.ny + depthJitter,
+      zone,
+    };
   }
 
   function getStageBracketInfo(stageNum = 1) {
@@ -4867,7 +5874,7 @@ export function createWorldRPGDefenseSubsystem(ctx) {
     const font = '700 32px "Pretendard", -apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Malgun Gothic", "Segoe UI Emoji", sans-serif';
     c2d.font = font;
     const measuredW = Math.ceil(c2d.measureText(text).width);
-    const isCompactHit = text.length <= 10 && (text.startsWith('-') || text.startsWith('+') || text.includes('CRIT'));
+    const isCompactHit = text.includes('CRIT') || (text.length <= 10 && (text.startsWith('-') || text.startsWith('+')));
     const leftPad = isCompactHit ? 24 : 34;
     const rightPad = 24;
     canvas.width = Math.max(96, measuredW + leftPad + rightPad);
@@ -5257,7 +6264,8 @@ export function createWorldRPGDefenseSubsystem(ctx) {
     mesh.position.set(targetPos.x, targetPos.y + 0.15, 0.025 + zStagger);
     mesh.userData.sharedGeo = true;
     projectilesGroup.add(mesh);
-    spawnFloatText('⚠️ 붉은 장판 회피 / 클릭 차단!', targetPos, '#f43f5e', 1.05);
+    spawnFloatText('⚠️ 회피 / 클릭 차단!', targetPos, '#f43f5e', 1.0);
+    spawnShockwaveRing(targetPos, 0xf43f5e, 1.1);
     activeBossTelegraphs.push({
       mesh,
       mat: telMat,
@@ -5293,44 +6301,52 @@ export function createWorldRPGDefenseSubsystem(ctx) {
     return tex;
   }
 
-  function spawnDesktopStageEnemy(stageNum = 1, zoneIdx = null, forceBoss = false, forcedRoleKey = null) {
+  function spawnDesktopStageEnemy(stageNum = 1, zoneIdx = null, forceBoss = false, forcedRoleKey = null, forcedOfficeId = null, isMiniBoss = false) {
     const { stage, inBracketIdx, spec } = getStageBracketInfo(stageNum);
-    const isBoss = forceBoss || false;
-    if (isBoss) combatState.bossSpawnedThisWave = true;
+    const isBoss = Boolean(forceBoss);
+    if (isBoss && !isMiniBoss) combatState.bossSpawnedThisWave = true;
     const spawnPt = getDesktopDirectionalSpawnPoint(zoneIdx);
 
-    const instanceData = createEnemyGlbHolder(spec, isBoss, isBoss ? 'boss' : forcedRoleKey);
+    const instanceData = createEnemyGlbHolder(spec, isBoss, isBoss ? 'boss' : forcedRoleKey, forcedOfficeId);
     const roleSpec = instanceData.roleSpec;
+    const officeSpec = instanceData.officeSpec || SECRET_OFFICE_ENEMY_ROSTER[0];
 
-    const intraStageMult = Math.pow(1.145, inBracketIdx);
-    const maxHp = Math.round(spec.baseHp * intraStageMult * (isBoss ? 6.5 : roleSpec.hpMult));
-    const maxShieldHp = isBoss ? Math.round(spec.baseHp * intraStageMult * 1.65) : Math.round(maxHp * (roleSpec.shieldMult || 0));
-    const armor = Math.round(spec.baseArmor + (isBoss ? 10 : (roleSpec.armorBonus || 0)));
-    const atk = Math.round((spec.baseAtk + inBracketIdx * 2.0) * (isBoss ? 1.85 : roleSpec.atkMult));
-    const spd = (spec.baseSpeed + Math.min(18, inBracketIdx) * 0.014) * (isBoss ? 0.78 : roleSpec.spdMult);
+    const intraStageMult = Math.pow(1.14, inBracketIdx);
+    const hpBase = spec.baseHp * intraStageMult;
+    const maxHp = Math.round(
+      isBoss
+        ? hpBase * (isMiniBoss ? 2.65 : Math.max(4.6, officeSpec.hpMult * 3.8))
+        : Math.max(68, hpBase * 0.66 * (officeSpec.hpMult || roleSpec.hpMult))
+    );
+    const maxShieldHp = isBoss
+      ? Math.round(hpBase * (isMiniBoss ? 0.55 : 1.35))
+      : Math.round(maxHp * (roleSpec.shieldMult || 0) * 0.45);
+    const armor = Math.round((spec.baseArmor * 0.6) + (isBoss ? (isMiniBoss ? 5 : 9) : Math.floor((officeSpec.armorBonus ?? roleSpec.armorBonus ?? 0) * 0.35)));
+    const atk = Math.round((spec.baseAtk + inBracketIdx * 1.8) * (isBoss ? (isMiniBoss ? 1.45 : 1.85) : (officeSpec.atkMult || roleSpec.atkMult) * 0.72));
+    const spd = (spec.baseSpeed + Math.min(18, inBracketIdx) * 0.015) * (isBoss ? (isMiniBoss ? 0.90 : 0.82) : (officeSpec.spdMult || roleSpec.spdMult) * 1.15);
 
     const root = new THREE.Group();
     root.position.set(spawnPt.x, spawnPt.y, 0.0);
-    const roleSc = isBoss ? 1.0 : (roleSpec.scaleMult || 1.12);
-    root.scale.setScalar(isBoss ? 0.62 : 0.44 * roleSc);
+    const roleSc = isBoss ? 1.0 : (roleSpec.scaleMult || 1.0);
+    root.scale.setScalar(isBoss ? (isMiniBoss ? 0.66 : 0.78) : 0.48 * roleSc);
     root.add(instanceData.modelHolder);
 
     const shadow = new THREE.Mesh(SHARED_GEO.shadowDisc, SHARED_MAT.softContactShadow);
     shadow.rotation.x = -Math.PI * 0.34;
     shadow.position.y = 0.004;
-    shadow.scale.setScalar(isBoss ? 2.05 : 1.32);
+    shadow.scale.setScalar(isBoss ? 1.95 : 1.05);
     shadow.renderOrder = 3;
     shadow.userData.sharedGeo = true;
     shadow.userData.sharedMat = true;
     root.add(shadow);
 
     let telegraphRing = null;
-    if (isBoss || inBracketIdx >= 2 || roleSpec.key === 'support_shaman' || roleSpec.key === 'shield_tank' || roleSpec.key === 'arcane_ranger') {
-      const ringCol = new THREE.Color(isBoss ? 0xf43f5e : (roleSpec.hpBarColor || spec.rimHex));
+    if (isBoss) {
+      const ringCol = new THREE.Color(0xfacc15);
       const ringMat = new THREE.ShaderMaterial({
         uniforms: {
           uColor: { value: ringCol },
-          uOpacity: { value: isBoss ? 0.62 : 0.42 },
+          uOpacity: { value: 0.64 },
         },
         vertexShader: `
           varying vec2 vUv;
@@ -5348,8 +6364,7 @@ export function createWorldRPGDefenseSubsystem(ctx) {
             float r = length(p);
             if (r > 1.0) discard;
             float outer = smoothstep(0.68, 0.78, r) * (1.0 - smoothstep(0.84, 0.94, r));
-            float inner = smoothstep(0.46, 0.52, r) * (1.0 - smoothstep(0.54, 0.60, r)) * 0.45;
-            gl_FragColor = vec4(uColor, (outer + inner) * uOpacity);
+            gl_FragColor = vec4(uColor, outer * uOpacity);
           }
         `,
         transparent: true,
@@ -5360,43 +6375,80 @@ export function createWorldRPGDefenseSubsystem(ctx) {
       telegraphRing = new THREE.Mesh(SHARED_GEO.shadowDisc, ringMat);
       telegraphRing.rotation.x = -Math.PI * 0.34;
       telegraphRing.position.y = 0.008;
-      telegraphRing.scale.setScalar(isBoss ? 2.15 : 1.35);
+      telegraphRing.scale.setScalar(2.10);
       telegraphRing.renderOrder = 4;
       telegraphRing.userData.sharedGeo = true;
       root.add(telegraphRing);
     }
 
-    const hpHeight = Math.max(1.85, instanceData.height + 0.36);
-    const barW = isBoss ? 1.85 : 1.12;
-    const barH = isBoss ? 0.24 : 0.17;
+    let bossAuraMesh = null;
+    if (isBoss) {
+      bossAuraMesh = new THREE.Mesh(new THREE.RingGeometry(1.08, 1.32, 24), SHARED_MAT.bossAuraRing);
+      bossAuraMesh.position.y = 0.014;
+      bossAuraMesh.renderOrder = 4;
+      bossAuraMesh.userData.sharedMat = true;
+      root.add(bossAuraMesh);
+    }
+
+    const hpHeight = Math.max(1.45, instanceData.height + 0.34);
+    const barW = isBoss ? 1.80 : 1.02;
+    const barH = isBoss ? 0.22 : 0.16;
     const hpBarMesh = createRoundedPillBarMesh(
       barW,
       barH,
-      isBoss ? 0xf43f5e : roleSpec.hpBarColor,
+      isBoss ? 0xf43f5e : 0xef4444,
       maxShieldHp > 0
     );
     hpBarMesh.position.set(0, hpHeight, 0.05);
+    hpBarMesh.visible = isBoss; // Hide undamaged horde minion HP bars for crisp Kingshot readability!
     root.add(hpBarMesh);
 
-    const roleIconSprite = new THREE.Sprite(
-      new THREE.SpriteMaterial({ map: getRoleBadgeTexture(roleSpec.icon || '⚔️'), transparent: true, depthTest: false, depthWrite: false })
-    );
-    roleIconSprite.scale.set(isBoss ? 0.34 : 0.25, isBoss ? 0.34 : 0.25, 1);
-    roleIconSprite.position.set(-barW * 0.5 - (isBoss ? 0.22 : 0.16), hpHeight, 0.06);
-    roleIconSprite.renderOrder = 25;
-    root.add(roleIconSprite);
+    let roleIconSprite = null;
+    if (isBoss) {
+      roleIconSprite = new THREE.Sprite(
+        new THREE.SpriteMaterial({ map: getRoleBadgeTexture(roleSpec.icon || '⚔️'), transparent: true, depthTest: false, depthWrite: false })
+      );
+      roleIconSprite.scale.set(0.32, 0.32, 1);
+      roleIconSprite.position.set(-barW * 0.5 - 0.20, hpHeight, 0.06);
+      roleIconSprite.renderOrder = 25;
+      root.add(roleIconSprite);
+    }
 
-    instanceData.modelHolder.rotation.y = -0.78;
+    if (isBoss && !isMiniBoss) {
+      const nameTex = getOfficeEnemyNameplateTexture(THREE, officeSpec, true);
+      if (nameTex) {
+        const nameSprite = new THREE.Sprite(
+          new THREE.SpriteMaterial({ map: nameTex, transparent: true, depthTest: false, depthWrite: false })
+        );
+        nameSprite.scale.set(1.80, 0.42, 1);
+        nameSprite.position.set(0, hpHeight + 0.36, 0.07);
+        nameSprite.renderOrder = 26;
+        root.add(nameSprite);
+      }
+    }
+
+    instanceData.modelHolder.rotation.y = 0.78;
     enemiesGroup.add(root);
-    spawnShockwaveRing(root.position, isBoss ? 0xf43f5e : spec.rimHex, isBoss ? 1.9 : 1.15);
-    if (isBoss) triggerChronicleStoryBanner('boss_intro', stage, { name: `${spec.speciesTitle} 군단장` });
+    if (isBoss && !isMiniBoss) {
+      spawnShockwaveRing(root.position, 0xfacc15, 2.0);
+      triggerChronicleStoryBanner('boss_intro', stage, { name: `👑 거대 대검 군주 등장!`, officeSpec });
+    }
+
+    const laneOffset = (((activeEnemies.length + monsterSpawnCounter) % 5) - 2) * 0.26;
 
     Object.assign(instanceData, {
-      archetype: spec.speciesKey,
+      archetype: officeSpec.id,
+      officeId: officeSpec.id,
+      officeNum: officeSpec.num,
+      callout: isBoss ? officeSpec.callout : (officeSpec.minionCallout || officeSpec.callout),
       bracketIdx: spec.bracket,
       inBracketIdx,
-      lootSpec: spec.loot,
-      name: `${spec.speciesTitle} ${isBoss ? '[군단장 보스]' : `[${roleSpec.title} Lv.${inBracketIdx + 1}]`}`,
+      lootSpec: officeSpec.loot || spec.loot,
+      isMinion: !isBoss,
+      bossAuraMesh,
+      name: isBoss
+        ? `👑 [BOSS ${officeSpec.num}] ${officeSpec.nameKr} (${officeSpec.nameEn})`
+        : `${officeSpec.minionIcon || '👾'} ${officeSpec.minionNameKr || officeSpec.nameKr} (${officeSpec.nameKr} 졸개)`,
       isBoss,
       mesh: root,
       hpBarMesh,
@@ -5404,6 +6456,8 @@ export function createWorldRPGDefenseSubsystem(ctx) {
       telegraphRing,
       zoneIdx: spawnPt.zone ?? 0,
       waypointIdx: 0,
+      laneOffset,
+      shoutCooldown: 4.5 + Math.random() * 3.0,
       pendingIncomingDmg: 0,
       markedTimer: 0,
       hp: maxHp,
@@ -5416,7 +6470,7 @@ export function createWorldRPGDefenseSubsystem(ctx) {
       attackRange: isBoss ? 1.35 : roleSpec.attackRange,
       atkCooldown: 1.25,
       healTimer: roleSpec.healInterval || 0,
-      bossAoETimer: isBoss ? 5.2 : 0,
+      bossAoETimer: isBoss ? 2.4 : 0,
       phase2Triggered: false,
       slowTimer: 0,
       stunTimer: 0,
@@ -5501,7 +6555,63 @@ export function createWorldRPGDefenseSubsystem(ctx) {
     while (activeParticles.length > 0) {
       releasePooledVfxEntry(activeParticles.pop());
     }
+    while (activeFloatTexts.length > 0) {
+      const ft = activeFloatTexts.pop();
+      if (ft && ft.sprite) {
+        projectilesGroup.remove(ft.sprite);
+        ft.sprite.material?.dispose?.();
+      }
+    }
+    while (activeGoldCoins.length > 0) {
+      const c = activeGoldCoins.pop();
+      if (c && c.mesh) projectilesGroup.remove(c.mesh);
+    }
     combatState.lockedTarget = null;
+    combatState.manualMoveTarget = null;
+  }
+
+  let sharedCoinGeo = null;
+  let sharedCoinMat = null;
+  let sharedCoinRimGeo = null;
+  let sharedCoinRimMat = null;
+  function spawnDroppingGoldCoins(worldPos, count = 2, goldEach = 3) {
+    if (!sharedCoinGeo) {
+      sharedCoinGeo = new THREE.CylinderGeometry(0.21, 0.21, 0.065, 12);
+      sharedCoinGeo.rotateX(Math.PI * 0.5);
+      sharedCoinMat = new THREE.MeshLambertMaterial({ color: 0xfacc15, emissive: 0xca8a04, emissiveIntensity: 0.42 });
+      sharedCoinRimGeo = new THREE.CylinderGeometry(0.13, 0.13, 0.075, 10);
+      sharedCoinRimGeo.rotateX(Math.PI * 0.5);
+      sharedCoinRimMat = new THREE.MeshBasicMaterial({ color: 0xfef08a, toneMapped: false });
+    }
+    const maxCap = Math.min(count, Math.max(0, 90 - activeGoldCoins.length));
+    for (let i = 0; i < maxCap; i++) {
+      const cg = new THREE.Group();
+      const body = new THREE.Mesh(sharedCoinGeo, sharedCoinMat);
+      body.userData.sharedGeo = true;
+      body.userData.sharedMat = true;
+      const rim = new THREE.Mesh(sharedCoinRimGeo, sharedCoinRimMat);
+      rim.userData.sharedGeo = true;
+      rim.userData.sharedMat = true;
+      cg.add(body, rim);
+      const scatterAng = Math.random() * Math.PI * 2;
+      const scatterR = 0.28 + Math.random() * 0.72;
+      cg.position.set(
+        worldPos.x + Math.cos(scatterAng) * scatterR * 0.4,
+        worldPos.y + Math.sin(scatterAng) * scatterR * 0.4,
+        0.18
+      );
+      projectilesGroup.add(cg);
+      activeGoldCoins.push({
+        mesh: cg,
+        targetX: worldPos.x + Math.cos(scatterAng) * scatterR,
+        targetY: worldPos.y + Math.sin(scatterAng) * scatterR * 0.7,
+        hopTimer: 0,
+        hopDur: 0.36 + Math.random() * 0.16,
+        restTimer: 1.8 + Math.random() * 1.4,
+        magnetized: false,
+        goldVal: goldEach,
+      });
+    }
   }
 
   // ===========================================================================
@@ -5586,6 +6696,7 @@ export function createWorldRPGDefenseSubsystem(ctx) {
     e.knockVy = (dyOut / distOut) * kb;
 
     if (e.hpBarMesh) {
+      e.hpBarMesh.visible = true;
       setPillBarValues(
         e.hpBarMesh,
         e.hp / Math.max(1, e.maxHp),
@@ -5595,11 +6706,14 @@ export function createWorldRPGDefenseSubsystem(ctx) {
     }
 
     if (shieldAbsorbed && finalDmg === 0) {
-      spawnFloatText(`🛡️ 막음`, e.mesh.position, '#38bdf8', 0.85);
-    } else {
-      spawnFloatText(isCrit ? `💥 CRIT -${finalDmg}!` : `-${finalDmg}`, e.mesh.position, isCrit ? '#facc15' : '#ffffff', isCrit ? 1.12 : 0.90);
+      if (e.isBoss) spawnFloatText(`🛡️ 막음`, e.mesh.position, '#38bdf8', 0.82);
+    } else if (e.isBoss && isCrit) {
+      spawnFloatText(`💥 -${finalDmg}!`, e.mesh.position, '#facc15', 0.98);
+      spawnShockwaveRing(e.mesh.position, 0xbae6fd, 0.72);
+    } else if (isCrit && finalDmg > 0) {
+      spawnShockwaveRing(e.mesh.position, 0xe0f2fe, 0.65);
     }
-    spawnParticleBurst(e.mesh.position, shieldAbsorbed ? 0x38bdf8 : (isCrit ? 0xfacc15 : 0xf43f5e), isCrit ? 8 : 5, 1.0);
+    spawnParticleBurst(e.mesh.position, shieldAbsorbed ? 0x38bdf8 : (isCrit ? 0xe0f2fe : 0xfca5a5), isCrit ? 4 : 2, 0.85);
 
     // 4. Boss Phase 2 Enrage at <=50% HP
     if (e.isBoss && !e.phase2Triggered && e.hp <= e.maxHp * 0.50 && e.hp > 0) {
@@ -5613,21 +6727,40 @@ export function createWorldRPGDefenseSubsystem(ctx) {
         setPillBarValues(e.hpBarMesh, e.hp / Math.max(1, e.maxHp), 1.0, true);
       }
       if (e.shieldMesh) e.shieldMesh.visible = true;
+      triggerCameraShake(0.26);
       spawnShockwaveRing(e.mesh.position, 0xf43f5e, 2.8);
+      spawnParticleBurst(e.mesh.position, 0xf97316, 14, 1.5);
+      spawnFloatText('🔥 Phase 2 광폭화!', e.mesh.position, '#f43f5e', 1.25);
       triggerChronicleStoryBanner('boss_phase2', combatState.wave, e);
     }
 
     if (e.hp <= 0) {
       const luckMult = combatState.luckBuffTimer > 0 ? 2 : 1;
-      const goldReward = (e.isBoss ? 140 : 18 + combatState.wave * 3) * luckMult;
-      const xpReward = e.isBoss ? 95 : 18;
+      const synInfo = computeActiveOfficeSynergy();
+      let trashBonusMult = 1.0;
+      for (let bi = 0; bi < desktopIconBarricades.length; bi++) {
+        const b = desktopIconBarricades[bi];
+        if (!b.destroyed && b.kind === 'trash' && Math.hypot(e.mesh.position.x - b.wx, e.mesh.position.y - b.wy) <= 2.35) {
+          trashBonusMult = 1.15;
+          break;
+        }
+      }
+      const smiteBonus = extraFlags && extraFlags.fromSmite ? 2 : 0;
+      const baseGold = e.isBoss ? 48 : (4 + Math.min(6, combatState.wave));
+      const goldReward = Math.round(baseGold * luckMult * trashBonusMult) + (synInfo.goldBonus || 0) + smiteBonus;
+      const xpReward = e.isBoss ? 80 : 12;
       const coreDrop = (e.isBoss ? 3 : 1) * luckMult;
       const lootSpec = e.lootSpec || { name: '침입자 마력 핵', icon: '💎', tier: 'Common' };
 
+      const coinDrops = e.isBoss ? 8 : 2;
+      spawnDroppingGoldCoins(e.mesh.position, coinDrops, Math.max(1, Math.round(goldReward / coinDrops)));
       rpgState.gold = (rpgState.gold || 0) + goldReward;
       e.pendingIncomingDmg = 0;
-      spawnFloatText(`+${goldReward}G · ${lootSpec.icon}${lootSpec.name}`, e.mesh.position, '#4ade80', 1.0);
-      spawnShockwaveRing(e.mesh.position, e.isBoss ? 0xfacc15 : 0x4ade80, e.isBoss ? 2.1 : 1.25);
+      if (e.isBoss) {
+        spawnFloatText(`+${goldReward} 🪙`, e.mesh.position, '#fde047', 1.12);
+      }
+      spawnShockwaveRing(e.mesh.position, e.isBoss ? 0xfacc15 : 0xbae6fd, e.isBoss ? 1.9 : 0.95);
+      addInCombatPetXp(xpReward);
 
       if (typeof window.emitPpongSync === 'function') {
         window.emitPpongSync({
@@ -5693,6 +6826,39 @@ export function createWorldRPGDefenseSubsystem(ctx) {
     m.userData.sharedGeo = true;
     m.userData.sharedMat = true;
     return m;
+  }
+
+  function spawnOfficeTowerProjectile(startPos, targetEnemy, typeKey, level, dmg, isCrit, opts = {}) {
+    const normType = normalizeTowerTypeKey(typeKey) || 'ballista';
+    const matHelpers = { makeSoftVinylMat, makeDefenseSatinMetalMat, makeDefenseCrystalMat, makeAdditiveHaloMat };
+    const projObj = buildOfficeTowerProjectile3D(THREE, matHelpers, normType, level);
+    projObj.position.copy(startPos);
+    projObj.lookAt(targetEnemy.mesh.position.x, targetEnemy.mesh.position.y + 0.65, 0.14);
+    projectilesGroup.add(projObj);
+
+    targetEnemy.pendingIncomingDmg = Math.max(0, (targetEnemy.pendingIncomingDmg || 0)) + dmg * 0.75;
+    activeProjectiles.push({
+      isParabolicArrow: false,
+      isExplosive: Boolean(opts.isExplosive),
+      isFrostSplash: Boolean(opts.isFrostSplash),
+      isCannon: normType === 'cannon',
+      isShuttle: normType === 'arc',
+      splashRadius: opts.splashRadius || 2.1,
+      mesh: projObj,
+      target: targetEnemy,
+      lastX: targetEnemy.mesh.position.x,
+      lastY: targetEnemy.mesh.position.y,
+      speed: opts.speed || (normType === 'arc' ? 23.0 : (normType === 'ballista' ? 20.0 : (normType === 'frost' ? 13.5 : 15.0))),
+      dmg,
+      pendingContrib: dmg * 0.75,
+      isCrit,
+      slowSec: opts.slowSec || 0,
+      stunSec: opts.stunSec || 0,
+      knockback: opts.knockback || 0.45,
+      armorPen: opts.armorPen || 0.25,
+      sourceKey: normType,
+      extraFlags: opts.extraFlags || null,
+    });
   }
 
   function spawnBowArrowProjectile(startPos, targetEnemy, dmg, isCrit, armorPen = 0.20, sourceKey = 'hero') {
@@ -5924,7 +7090,7 @@ export function createWorldRPGDefenseSubsystem(ctx) {
     combatState.baseMaxHp = Math.round(750 + 85 * lv + (rpgState.turrets.barricade || 0) * 260);
 
     const levelApsBonus = (lv - 1) * 0.025 + enh * 0.015;
-    combatState.heroAps = (0.58 + Math.min(0.42, levelApsBonus)) * wepSpec.apsMult * (tInfo.cpmHasteMult || 1.0);
+    combatState.heroAps = (0.95 + Math.min(0.65, levelApsBonus)) * wepSpec.apsMult * (tInfo.cpmHasteMult || 1.0);
 
     if (combatState.mode !== 'PEACE') {
       rebuildHeroWeapon();
@@ -6061,13 +7227,19 @@ export function createWorldRPGDefenseSubsystem(ctx) {
     if (keyLight) keyLight.intensity = 1.62;
     if (backRimLight) backRimLight.intensity = 0.46;
     if (fillLight) fillLight.intensity = 0.84;
-    defenseTowerGroup.position.set(baseX, baseY, -0.15);
-    defenseTowerGroup.scale.setScalar(0.40);
+    defenseTowerGroup.position.set(baseX, baseY, -0.10);
+    defenseTowerGroup.scale.setScalar(0.86);
     defenseTowerGroup.visible = true;
     padTowersGroup.visible = true;
+    towerShowcaseGroup.visible = false;
+    stageGroup.visible = true;
+    desktopIconMazeGroup.visible = true;
+    ensureDesktopIconMazeBuilt();
+    restoreAllDesktopIconBarricades();
     refreshTurretMeshesVisibility();
     heroCombatShadow.visible = true;
     heroCombatShadow.scale.setScalar(0.42);
+    ensureHeroRoyalGearVisible(true);
 
     combatState.heroHp = combatState.heroMaxHp;
     combatState.heroReviveTimer = 0;
@@ -6096,19 +7268,20 @@ export function createWorldRPGDefenseSubsystem(ctx) {
     if (towerHpBar) setPillBarValues(towerHpBar, 1.0);
 
     characterPivot.position.set(0, 0, 0);
-    stageGroup.position.set(baseX + 0.95, baseY + 0.08, 0.0);
-    stageGroup.scale.setScalar(0.42);
-    if (typeof setStageYawOverride === 'function') setStageYawOverride(0.95);
+    stageGroup.position.set(baseX - 1.55, baseY + 1.05, 0.0);
+    stageGroup.scale.setScalar(0.52);
+    combatState.manualMoveTarget = null;
+    if (typeof setStageYawOverride === 'function') setStageYawOverride(-0.85);
 
     if (typeof ensurePartnerRigReady === 'function') ensurePartnerRigReady();
     if (partnerStageGroup && rpgState.dualHeroEnabled !== false) {
       if (partnerPivot) partnerPivot.position.set(0, 0, 0);
-      partnerStageGroup.position.set(baseX + 2.35, baseY + 1.45, 0.0);
-      partnerStageGroup.rotation.set(0, 0.72, 0);
+      partnerStageGroup.position.set(baseX - 0.85, baseY + 1.85, 0.0);
+      partnerStageGroup.rotation.set(0, -0.72, 0);
       partnerStageGroup.scale.setScalar(0.42);
       partnerStageGroup.visible = true;
       partnerCombatShadow.visible = true;
-      partnerCombatShadow.position.set(baseX + 2.35, baseY + 1.45, 0.0);
+      partnerCombatShadow.position.set(baseX - 0.85, baseY + 1.85, 0.0);
       partnerCombatShadow.scale.setScalar(0.40);
       if (partnerStaffOrb) partnerStaffOrb.visible = true;
       if (partnerAuraRing) partnerAuraRing.visible = true;
@@ -6137,6 +7310,9 @@ export function createWorldRPGDefenseSubsystem(ctx) {
 
     defenseTowerGroup.visible = false;
     padTowersGroup.visible = false;
+    towerShowcaseGroup.visible = false;
+    stageGroup.visible = true;
+    desktopIconMazeGroup.visible = false;
     hideBuildPadPopover();
     if (towerShieldDomeMesh) towerShieldDomeMesh.visible = false;
     heroCombatShadow.visible = false;
@@ -6153,6 +7329,9 @@ export function createWorldRPGDefenseSubsystem(ctx) {
     heroRightHandGroup.visible = false;
     heroLeftHandGroup.visible = false;
     heroBackQuiverGroup.visible = false;
+    ensureHeroRoyalGearVisible(false);
+    combatState.manualMoveTarget = null;
+    combatState.manualPointerDown = false;
     slashArcMesh.visible = false;
     whirlwindMesh.visible = false;
     excavationGroup.visible = false;
@@ -6204,33 +7383,25 @@ export function createWorldRPGDefenseSubsystem(ctx) {
 
   function startSkirmish() {
     combatSessionSeq += 1;
-    const mySeq = combatSessionSeq;
     hideDefenseDefeatReport();
     hideBuildPadPopover();
     clearAllEnemies();
     combatState.bossSpawnedThisWave = false;
     syncStatsFromRpgState();
     const stageNum = Math.max(1, rpgState.highestWave || 1);
-    const { spec } = getStageBracketInfo(stageNum);
-    const preloadP = preloadBracketEnemyAssets(spec.bracket);
     combatState.mode = 'SKIRMISH';
     enterDefenseArenaSetup(stageNum);
 
-    combatState.enemiesToSpawn = 8;
-    combatState.spawnTimer = 0.85 + Math.random() * 1.1;
+    combatState.spawnQueue = buildTacticalSpawnQueue(stageNum, 10);
+    combatState.enemiesToSpawn = combatState.spawnQueue.length;
+    combatState.spawnTimer = 0.65;
     triggerChronicleStoryBanner('intro', stageNum);
 
-    Promise.race([
-      preloadP,
-      new Promise((resolve) => setTimeout(resolve, 220)),
-    ]).then(() => {
-      if (combatSessionSeq !== mySeq || combatState.mode !== 'SKIRMISH') return;
-      if (combatState.enemiesToSpawn > 0) {
-        combatState.enemiesToSpawn -= 1;
-        spawnDesktopStageEnemy(stageNum, 2, false);
-        updateMiniHudBadge(true);
-      }
-    });
+    if (combatState.spawnQueue.length > 0) {
+      const first = combatState.spawnQueue.shift();
+      combatState.enemiesToSpawn = combatState.spawnQueue.length;
+      spawnDesktopStageEnemy(stageNum, first.zoneIdx, first.isBoss, first.roleKey, first.officeId);
+    }
 
     if (typeof triggerEmotionEmote === 'function') triggerEmotionEmote('excited');
     updateMiniHudBadge(true);
@@ -6239,73 +7410,92 @@ export function createWorldRPGDefenseSubsystem(ctx) {
 
   function buildTacticalSpawnQueue(waveNum, totalCount) {
     const q = [];
-    const isBossWave = waveNum % 5 === 0;
-    const bossIndex = isBossWave ? Math.max(2, Math.floor(totalCount * 0.38)) : -1;
+    const waveBossSpec = pickWaveBossOfficeSpec(waveNum);
+    const bossIndex = Math.max(4, totalCount - 2);
+    const miniBoss1 = Math.floor(totalCount * 0.35);
+    const miniBoss2 = Math.floor(totalCount * 0.70);
+    const minionRosterPool = SECRET_OFFICE_ENEMY_ROSTER.map((x) => x.id);
     for (let i = 0; i < totalCount; i++) {
-      const squadIdx = Math.floor(i / 4);
-      const posInSquad = i % 4;
+      const squadIdx = Math.floor(i / 6);
       const zone = (waveNum + squadIdx) % 4;
-      const isBoss = (i === bossIndex);
-      let role = null;
-      if (!isBoss) {
-        if (i === bossIndex - 1 || i === bossIndex + 1) {
-          role = i === bossIndex - 1 ? 'shield_tank' : 'support_shaman';
-        } else if (posInSquad === 0 && waveNum >= 2) {
-          role = 'shield_tank';
-        } else if (posInSquad === 2 && waveNum >= 3) {
-          role = 'arcane_ranger';
-        } else if (posInSquad === 3 && waveNum >= 4 && squadIdx % 2 === 1) {
-          role = 'support_shaman';
-        } else {
-          role = 'vanguard';
-        }
-      }
-      const gap = posInSquad === 3 ? (1.85 + Math.random() * 0.55) : (0.52 + Math.random() * 0.36);
-      q.push({ zone, isBoss, role, delayAfter: gap });
+      const isFinalBoss = (i === bossIndex);
+      const isMiniBoss = !isFinalBoss && (i === miniBoss1 || i === miniBoss2);
+      const isBoss = isFinalBoss || isMiniBoss;
+      const officeId = isBoss
+        ? waveBossSpec.id
+        : (i % 2 === 0 ? waveBossSpec.id : minionRosterPool[(waveNum + i) % minionRosterPool.length]);
+      const officeEntry = SECRET_OFFICE_ENEMY_ROSTER.find((x) => x.id === officeId) || waveBossSpec;
+      const role = isBoss ? 'boss' : officeEntry.roleKey;
+      // Rapid continuous crimson river of Kingshot soldiers
+      const gap = isFinalBoss ? 0.65 : (0.075 + (i % 3) * 0.015);
+      q.push({
+        zone,
+        zoneIdx: zone,
+        isBoss,
+        isMiniBoss,
+        role,
+        roleKey: role,
+        officeId,
+        delay: gap,
+        delayAfter: gap,
+      });
     }
     return q;
   }
 
   function startWaveDefense(waveNumber = 1) {
     combatSessionSeq += 1;
-    const mySeq = combatSessionSeq;
     hideDefenseDefeatReport();
     hideBuildPadPopover();
     clearAllEnemies();
     combatState.bossSpawnedThisWave = false;
+    combatState.smiteComboCount = 0;
+    combatState.smiteComboTimer = 0;
     syncStatsFromRpgState();
     const w = Math.max(1, parseInt(waveNumber, 10) || 1);
     const tInfo = getTypingLevelInfo();
     if (tInfo.waveStartGoldBonus > 0) {
       rpgState.gold = (rpgState.gold || 0) + tInfo.waveStartGoldBonus;
     }
-    const { spec } = getStageBracketInfo(w);
-    const preloadP = preloadBracketEnemyAssets(spec.bracket);
+    // Guarantee minimum starter coins so player can always build 1~2 Crossbow towers immediately
+    if ((rpgState.gold || 0) < 45) rpgState.gold = 45;
     combatState.mode = 'WAVE_DEFENSE';
+    combatState.isShowcaseMode = false;
     enterDefenseArenaSetup(w);
 
-    const totalCount = 24 + (w - 1) * 4;
+    const totalCount = 56 + (w - 1) * 12;
+    combatState.waveTotalCount = totalCount;
     combatState.spawnQueue = buildTacticalSpawnQueue(w, totalCount);
     combatState.enemiesToSpawn = combatState.spawnQueue.length;
-    combatState.spawnTimer = 0.65;
+    combatState.spawnTimer = 0.25;
     combatState.bentoCooldown = 0;
     combatState.heroInvulnTimer = 0;
     combatState.partnerInvulnTimer = 0;
 
     triggerChronicleStoryBanner('intro', w);
 
-    Promise.race([
-      preloadP,
-      new Promise((resolve) => setTimeout(resolve, 220)),
-    ]).then(() => {
-      if (combatSessionSeq !== mySeq || combatState.mode !== 'WAVE_DEFENSE') return;
-      if (combatState.spawnQueue.length > 0) {
-        const first = combatState.spawnQueue.shift();
-        combatState.enemiesToSpawn = combatState.spawnQueue.length;
-        spawnDesktopStageEnemy(w, first.zone, first.isBoss, first.role);
-        updateMiniHudBadge(true);
+    // Pre-spawn initial 20 crimson front-runners in a 3-abreast marching column down upper-to-mid road!
+    const preSpawn = Math.min(20, combatState.spawnQueue.length);
+    for (let k = 0; k < preSpawn; k++) {
+      const first = combatState.spawnQueue.shift();
+      combatState.enemiesToSpawn = combatState.spawnQueue.length;
+      spawnDesktopStageEnemy(w, first.zoneIdx, first.isBoss, first.roleKey, first.officeId, first.isMiniBoss);
+      const spawned = activeEnemies[activeEnemies.length - 1];
+      if (spawned && spawned.mesh) {
+        const { xMin, yMin, width, height } = getDesktopWorldBounds();
+        const wps = dynamicCorridorWaypoints || MAZE_CORRIDOR_WAYPOINTS;
+        const progressIdx = Math.min(wps.length - 2, Math.floor(k / 5));
+        const subT = ((k % 5) / 5) * 0.85;
+        const pA = wps[progressIdx] || wps[0];
+        const pB = wps[Math.min(wps.length - 1, progressIdx + 1)] || pA;
+        const nx = pA.nx + (pB.nx - pA.nx) * subT;
+        const ny = pA.ny + (pB.ny - pA.ny) * subT;
+        const rowLane = ((k % 3) - 1) * 0.36;
+        spawned.waypointIdx = Math.min(wps.length - 1, progressIdx + 1);
+        spawned.mesh.position.x = xMin + width * nx + rowLane;
+        spawned.mesh.position.y = yMin + height * ny + (((k % 2) - 0.5) * 0.22);
       }
-    });
+    }
 
     if (typeof triggerEmotionEmote === 'function') triggerEmotionEmote('proud');
     updateMiniHudBadge(true);
@@ -6334,6 +7524,7 @@ export function createWorldRPGDefenseSubsystem(ctx) {
 
     if (victory) {
       if (w >= rpgState.highestWave) rpgState.highestWave = w + 1;
+      addInCombatPetXp(55 + w * 18);
       triggerChronicleStoryBanner('victory', w);
       if (typeof playAnimation === 'function') playAnimation('HappySpin', { durationMs: 3200, emotion: 'proud' });
       const { spec: nextSpec } = getStageBracketInfo(w + 1);
@@ -6375,6 +7566,56 @@ export function createWorldRPGDefenseSubsystem(ctx) {
   const screenPlaneMath = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
   const rayHitPoint = new THREE.Vector3();
   const ndcVec = new THREE.Vector2();
+  let draggingDesktopBarricade = null;
+
+  if (typeof window !== 'undefined' && !window.__ppongBarricadeDragBound) {
+    window.__ppongBarricadeDragBound = true;
+    window.addEventListener('pointerup', () => {
+      if (draggingDesktopBarricade) {
+        if (draggingDesktopBarricade.mesh && !draggingDesktopBarricade.destroyed) {
+          draggingDesktopBarricade.mesh.position.z = -0.02;
+        }
+        spawnFloatText(`📁 ${draggingDesktopBarricade.label} 방어선 배치!`, { x: draggingDesktopBarricade.wx, y: draggingDesktopBarricade.wy }, '#38bdf8', 0.95);
+        draggingDesktopBarricade = null;
+        rebuildDynamicDesktopPath();
+      }
+    });
+  }
+
+  function quickBuildKingshotTowerAtPad(pad, towerType = 'ballista') {
+    if (!pad || pad.type || pad.isLocked) return false;
+    const normType = normalizeTowerTypeKey(towerType) || 'ballista';
+    const spec = getTowerDef(normType);
+    const cost = Math.max(1, Number(pad.plotCost || (spec ? spec.costs[0] : 20)));
+    if ((rpgState.gold || 0) < cost) {
+      showLiveCoachingToast(`🪙 코인 부족! ${cost} 🪙 가 필요합니다.`);
+      return false;
+    }
+    rpgState.gold -= cost;
+    if (!rpgState.towerPads) rpgState.towerPads = {};
+    rpgState.towerPads[pad.id] = { type: normType, level: 1 };
+    pad.evolvePity = 0;
+    pad.investedGold = cost;
+    pad.walkBuildProgress = 0;
+    buildTowerMeshForPad(pad, normType, 1);
+    spawnShockwaveRing(pad.group.position, spec ? spec.accentHex : 0x38bdf8, 1.45);
+    spawnParticleBurst(pad.group.position, 0xfde047, 7, 1.0);
+    spawnFloatText(`🏹 석궁 발리스타 건설 (-${cost}🪙)`, pad.group.position, '#38bdf8', 1.02);
+    if (typeof window.emitPpongSync === 'function') {
+      window.emitPpongSync({
+        type: 'tower_pad_action',
+        action: 'build',
+        padId: pad.id,
+        towerType: normType,
+        level: 1,
+        cost,
+        goldDelta: -cost,
+      });
+    }
+    hideBuildPadPopover();
+    updateTacticalHudVisibility(true);
+    return true;
+  }
 
   function tryHandleBuildPadClick(nx, ny) {
     if (combatState.mode !== 'SKIRMISH' && combatState.mode !== 'WAVE_DEFENSE') return false;
@@ -6388,6 +7629,7 @@ export function createWorldRPGDefenseSubsystem(ctx) {
     let bestDist = 1.25;
     for (let i = 0; i < buildPads.length; i++) {
       const p = buildPads[i];
+      if (p.isFreePad && !p.type) continue;
       const d = Math.hypot(p.group.position.x - rayHitPoint.x, p.group.position.y - rayHitPoint.y);
       if (d <= bestDist) {
         bestDist = d;
@@ -6395,13 +7637,35 @@ export function createWorldRPGDefenseSubsystem(ctx) {
       }
     }
     if (bestPad) {
+      if (!bestPad.type) {
+        // Kingshot 1-Click Instant Build on dashed plot!
+        quickBuildKingshotTowerAtPad(bestPad, 'ballista');
+        return true;
+      }
       openBuildPadPopover(bestPad.id);
       return true;
     }
     if (combatState.selectedPadId) {
       hideBuildPadPopover();
+      return true;
     }
-    return false;
+    // Check Boss Red Telegraph click interrupt
+    for (let i = 0; i < activeBossTelegraphs.length; i++) {
+      const bt = activeBossTelegraphs[i];
+      if (Math.hypot(bt.mesh.position.x - rayHitPoint.x, bt.mesh.position.y - rayHitPoint.y) <= bt.radius * 1.25) {
+        return false;
+      }
+    }
+    // Kingshot Hero Movement: Clicking/dragging anywhere on turf/road steers the King hero there!
+    const { xMin, xMax, yMin, yMax } = getDesktopWorldBounds();
+    combatState.manualMoveTarget = {
+      x: THREE.MathUtils.clamp(rayHitPoint.x, xMin + 0.8, xMax - 0.8),
+      y: THREE.MathUtils.clamp(rayHitPoint.y, yMin + 0.6, yMax - 0.9),
+    };
+    combatState.manualPointerDown = true;
+    combatState.manualMoveClearCd = 4.5;
+    spawnShockwaveRing(combatState.manualMoveTarget, 0x4ade80, 0.72);
+    return true;
   }
 
   function triggerCursorSmite(nx, ny) {
@@ -6456,18 +7720,40 @@ export function createWorldRPGDefenseSubsystem(ctx) {
       if (hasHit) spawnShockwaveRing(rayHitPoint, 0x94a3b8, 0.55);
       return false;
     }
-    combatState.smiteCooldown = 0.55;
+    combatState.smiteComboCount = Math.min(20, (combatState.smiteComboCount || 0) + 1);
+    combatState.smiteComboTimer = 2.8;
+    const combo = combatState.smiteComboCount;
+    combatState.smiteCooldown = Math.max(0.28, 0.55 - Math.min(10, combo) * 0.025);
     const target = activeEnemies[bestIdx];
+    combatState.lockedTarget = target;
+    combatState.retargetTimer = 1.6;
     const smiteOrigin = target.mesh.position;
     const skyOrigin = { x: smiteOrigin.x, y: smiteOrigin.y + 3.2 };
     const hitCenter = { x: smiteOrigin.x, y: smiteOrigin.y + 0.55 };
     const tInfo = getTypingLevelInfo();
-    const isCrit = Math.random() < (tInfo.critChance || 0.20);
-    const smiteDmg = Math.max(8, Math.round(combatState.heroAtk * 0.56 * (isCrit ? (tInfo.critMult || 1.35) : 1.0)));
-    spawnRibbonSegment(skyOrigin, hitCenter, 0xfde047, 0.34, 0.22, true);
-    spawnShockwaveRing(smiteOrigin, 0xfacc15, 1.35);
+    const isCrit = Math.random() < (tInfo.critChance || 0.20) + Math.min(0.25, combo * 0.02);
+    const comboDmgMult = 1.0 + Math.min(0.45, (combo - 1) * 0.05);
+    const smiteDmg = Math.max(8, Math.round(combatState.heroAtk * 0.56 * comboDmgMult * (isCrit ? (tInfo.critMult || 1.35) : 1.0)));
+    spawnRibbonSegment(skyOrigin, hitCenter, combo >= 5 ? 0x38bdf8 : 0xfde047, 0.34, 0.22, true);
+    spawnShockwaveRing(smiteOrigin, combo >= 5 ? 0x38bdf8 : 0xfacc15, 1.35);
     spawnParticleBurst(smiteOrigin, 0xfef08a, 8, 1.2);
-    damageEnemy(bestIdx, smiteDmg, isCrit, 0, 0.25, 0.45, 0.25, 'hero');
+    damageEnemy(bestIdx, smiteDmg, isCrit, 0, 0.25, 0.45, 0.25, 'hero', { fromSmite: true });
+    if (combo >= 3 && combo % 3 === 0) {
+      rpgState.gold = (rpgState.gold || 0) + 2;
+      spawnFloatText(`⚡ 칼퇴 콤보 x${combo}! +2G`, smiteOrigin, '#fde047', 1.05);
+    }
+    if (combo % 5 === 0) {
+      combatState.skillCdQ = Math.max(0, (combatState.skillCdQ || 0) - 1.0);
+      combatState.skillCdW = Math.max(0, (combatState.skillCdW || 0) - 1.0);
+      combatState.skillCdE = Math.max(0, (combatState.skillCdE || 0) - 1.0);
+      for (let j = activeEnemies.length - 1; j >= 0; j--) {
+        if (j === bestIdx || activeEnemies[j].dyingTimer >= 0) continue;
+        if (Math.hypot(activeEnemies[j].mesh.position.x - smiteOrigin.x, activeEnemies[j].mesh.position.y - smiteOrigin.y) <= 2.15) {
+          damageEnemy(j, Math.round(smiteDmg * 0.72), true, 0, 0.65, 0.40, 0.25, 'skill', { fromSmite: true });
+        }
+      }
+      spawnFloatText(`💼 칼퇴 과부하 x${combo}! 쿨타임-1s`, smiteOrigin, '#38bdf8', 1.18);
+    }
     return true;
   }
 
@@ -6595,15 +7881,34 @@ export function createWorldRPGDefenseSubsystem(ctx) {
     if (newState.consumables) Object.assign(rpgState.consumables, newState.consumables);
     if (newState.farm) Object.assign(rpgState.farm, newState.farm);
     if (newState.typingStats) rpgState.typingStats = Object.assign({}, rpgState.typingStats || {}, newState.typingStats);
+    if (Number.isFinite(Number(newState.petLevel))) {
+      const incomingLv = Math.max(1, parseInt(newState.petLevel, 10) || 1);
+      rpgState.petLevel = incomingLv;
+      if (rpgState.typingStats) rpgState.typingStats.level = incomingLv;
+    }
+    if (Number.isFinite(Number(newState.maxTowerSlots))) {
+      rpgState.maxTowerSlots = Math.max(1, parseInt(newState.maxTowerSlots, 10) || 1);
+    }
     if (newState.towerPads && typeof newState.towerPads === 'object') {
-      const nextPads = {};
-      PAD_SLOT_SPECS.forEach((slot) => {
-        const v = newState.towerPads[slot.id];
-        nextPads[slot.id] = (v && typeof v === 'object' && v.type)
-          ? { type: v.type, level: Math.max(1, Math.min(5, parseInt(v.level || 1, 10) || 1)) }
+      const nextPads = Object.assign({}, rpgState.towerPads || {});
+      Object.entries(newState.towerPads).forEach(([pid, v]) => {
+        const normT = v && typeof v === 'object' ? normalizeTowerTypeKey(v.type) : null;
+        nextPads[pid] = normT
+          ? { type: normT, level: Math.max(1, Math.min(5, parseInt(v.level || 1, 10) || 1)) }
           : { type: null, level: 0 };
       });
+      PAD_SLOT_SPECS.forEach((slot) => {
+        if (!nextPads[slot.id]) nextPads[slot.id] = { type: null, level: 0 };
+      });
       rpgState.towerPads = nextPads;
+    }
+    if (Array.isArray(newState.desktopIcons) && newState.desktopIcons.length > 0) {
+      rpgState.desktopIcons = newState.desktopIcons;
+      if (desktopIconMazeGroup.visible) {
+        ensureDesktopIconMazeBuilt();
+      } else {
+        desktopIconMazeBuilt = false;
+      }
     }
 
     syncStatsFromRpgState();
@@ -6616,10 +7921,25 @@ export function createWorldRPGDefenseSubsystem(ctx) {
     }
   }
 
+  const heldArrowKeys = new Set();
   if (typeof window !== 'undefined' && !window.__ppongDefenseKeysBound) {
     window.__ppongDefenseKeysBound = true;
+    window.addEventListener('pointerup', () => {
+      combatState.manualPointerDown = false;
+    });
+    window.addEventListener('keyup', (e) => {
+      heldArrowKeys.delete(e.key);
+    });
     window.addEventListener('keydown', (e) => {
       if (combatState.mode !== 'SKIRMISH' && combatState.mode !== 'WAVE_DEFENSE') return;
+      if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        heldArrowKeys.add(e.key);
+        combatState.manualMoveTarget = null;
+        return;
+      }
+      if (e.repeat) return;
+      const tag = e.target && e.target.tagName ? e.target.tagName : '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || (e.target && e.target.isContentEditable)) return;
       if (e.key === 'Escape') {
         if (combatState.selectedPadId) hideBuildPadPopover();
         else retreatFromDefense();
@@ -6627,6 +7947,9 @@ export function createWorldRPGDefenseSubsystem(ctx) {
       }
       const k = e.key.toUpperCase();
       if (k === 'Q' || k === 'W' || k === 'E') triggerTacticalSkill(k);
+      else if (k === 'R') summonRandomTowerAuto();
+      else if (k === 'M') autoMergeBestMatchingTowers();
+      else if (k === 'F') deployExtraFolderBarricade();
       else if (e.key === '1') setWeaponType('fist');
       else if (e.key === '2') setWeaponType('sword');
       else if (e.key === '3') setWeaponType('bow');
@@ -6646,6 +7969,10 @@ export function createWorldRPGDefenseSubsystem(ctx) {
   function updateWorldRPGDefense(dt, elapsed) {
     if (combatState.hudThrottleTimer > 0) combatState.hudThrottleTimer -= dt;
     if (combatState.smiteCooldown > 0) combatState.smiteCooldown -= dt;
+    if (combatState.smiteComboTimer > 0) {
+      combatState.smiteComboTimer = Math.max(0, combatState.smiteComboTimer - dt);
+      if (combatState.smiteComboTimer <= 0) combatState.smiteComboCount = 0;
+    }
     if (combatState.telegraphClickCd > 0) combatState.telegraphClickCd = Math.max(0, combatState.telegraphClickCd - dt);
     if (combatState.bentoCooldown > 0) combatState.bentoCooldown = Math.max(0, combatState.bentoCooldown - dt);
     if (combatState.heroInvulnTimer > 0) combatState.heroInvulnTimer = Math.max(0, combatState.heroInvulnTimer - dt);
@@ -6679,7 +8006,7 @@ export function createWorldRPGDefenseSubsystem(ctx) {
     } else if (camera && (combatState.mode === 'SKIRMISH' || combatState.mode === 'WAVE_DEFENSE')) {
       camera.position.copy(DEFENSE_CAMERA_POS);
     }
-    if (combatState.mode === 'SKIRMISH' || combatState.mode === 'WAVE_DEFENSE') {
+    if (!combatState.isShowcaseMode && (combatState.mode === 'SKIRMISH' || combatState.mode === 'WAVE_DEFENSE')) {
       const nowHud = (typeof performance !== 'undefined') ? performance.now() : Date.now();
       if (nowHud - lastHudSyncAt >= 150) {
         updateTacticalHudVisibility(true);
@@ -6767,6 +8094,20 @@ export function createWorldRPGDefenseSubsystem(ctx) {
 
     if (combatState.mode !== 'SKIRMISH' && combatState.mode !== 'WAVE_DEFENSE') return;
 
+    if (combatState.isShowcaseMode) {
+      updateTacticalHudVisibility(false);
+      if (Array.isArray(combatState.showcaseTowers)) {
+        for (let si = 0; si < combatState.showcaseTowers.length; si++) {
+          updateOfficeTowerAnimation(combatState.showcaseTowers[si], dt, elapsed);
+        }
+      }
+      for (let i = 0; i < activeEnemies.length; i++) {
+        const e = activeEnemies[i];
+        updateEnemyAnimationSystem(e, dt, elapsed, true, 0.75, 0, 0, 1.0);
+      }
+      return;
+    }
+
     updateMiniHudBadge(false);
     const { xMin, xMax, yMin, yMax, baseX, baseY } = getDesktopWorldBounds();
 
@@ -6808,11 +8149,17 @@ export function createWorldRPGDefenseSubsystem(ctx) {
       }
     }
 
-    // 4. Desktop 5-Pad Build Grid Turrets Combat AI (Ballista, Cannon, Frost, Arc, Sniper Lv.1~5)
+    // 4. Desktop Build Grid Turrets Combat AI (☕ 에스프레소, ⏰ 칼퇴 알람, 📩 사직서 박격포, 🚌 칼퇴 셔틀 LV.1~5)
+    updateTacticalPathAndWallVisuals(desktopIconMazeGroup, elapsed);
+    for (let pi = 0; pi < buildPads.length; pi++) {
+      const pad = buildPads[pi];
+      updateOfficeTowerAnimation(pad, dt, elapsed);
+    }
     const aliveEnemies = activeEnemies.filter((en) => en.dyingTimer < 0);
     const tInfoLoop = getTypingLevelInfo();
-    const turretSpdBuff = (combatState.hasteBuffTimer > 0 ? 1.5 : 1.0) * (tInfoLoop.towerSpdMult || 1.0) * (tInfoLoop.cpmHasteMult || 1.0);
-    const turretAtkBuff = (combatState.rageBuffTimer > 0 ? 1.5 : 1.0) * (tInfoLoop.towerDmgMult || 1.0);
+    const synLoop = computeActiveOfficeSynergy();
+    const turretSpdBuff = (combatState.hasteBuffTimer > 0 ? 1.5 : 1.0) * (tInfoLoop.towerSpdMult || 1.0) * (tInfoLoop.cpmHasteMult || 1.0) * (synLoop.spdMult || 1.0);
+    const turretAtkBuff = (combatState.rageBuffTimer > 0 ? 1.5 : 1.0) * (tInfoLoop.towerDmgMult || 1.0) * (synLoop.dmgMult || 1.0);
     if (!buildPadsInitialized || combatState._lastBoundsW !== (window.innerWidth || 1920) || combatState._lastBoundsH !== (window.innerHeight || 1080)) {
       combatState._lastBoundsW = window.innerWidth || 1920;
       combatState._lastBoundsH = window.innerHeight || 1080;
@@ -6842,28 +8189,29 @@ export function createWorldRPGDefenseSubsystem(ctx) {
       if (pad.orbitGroup) pad.orbitGroup.rotation.y -= dt * 2.1;
       if (pad.crownGroup) {
         pad.crownGroup.rotation.y += dt * 1.5;
-        pad.crownGroup.position.y = (pad.type === 'sniper' || pad.type === 'arc' ? 1.18 : 1.02) + Math.sin(elapsed * 2.6 + pi) * 0.035;
+        pad.crownGroup.position.y = 1.02 + Math.sin(elapsed * 2.6 + pi) * 0.035;
       }
       if (pad.recoil > 0) {
         pad.recoil *= Math.exp(-14.0 * dt);
         if (pad.recoil < 0.01) pad.recoil = 0;
       }
-      const bScale = pad.baseScale || 0.80;
+      const bScale = pad.baseScale || 0.90;
       const rSq = pad.recoil || 0;
       pad.turretRoot.scale.set(bScale * (1.0 - 0.05 * rSq), bScale * (1.0 + 0.09 * rSq), bScale * (1.0 - 0.05 * rSq));
-      if (pad.pitchGroup) pad.pitchGroup.position.x = -0.10 * rSq;
+      if (pad.pitchGroup) pad.pitchGroup.position.x = -0.07 * rSq;
 
-      if (!pad.type || pad.level <= 0 || !TOWER_DEFS[pad.type]) continue;
-      const spec = TOWER_DEFS[pad.type];
+      const normType = normalizeTowerTypeKey(pad.type);
+      const spec = normType ? getTowerDef(normType) : null;
+      if (!spec || pad.level <= 0) continue;
       const lv = Math.max(1, Math.min(5, pad.level));
-      const effRange = getEffectiveTowerRange(pad.type, lv);
+      const effRange = getEffectiveTowerRange(normType, lv, pad);
 
       pad.cooldown = Math.max(0, (pad.cooldown || 0) - dt * turretSpdBuff);
       if (aliveEnemies.length === 0) continue;
 
       const px = pad.group.position.x;
       const py = pad.group.position.y;
-      const tMode = pad.targetMode || (pad.type === 'sniper' ? 'strong' : 'first');
+      const tMode = pad.targetMode || (normType === 'arc' ? 'strong' : 'first');
       const inRange = [];
       for (let ei = 0; ei < aliveEnemies.length; ei++) {
         const en = aliveEnemies[ei];
@@ -6891,9 +8239,9 @@ export function createWorldRPGDefenseSubsystem(ctx) {
         const tdx = target.mesh.position.x - px;
         const tdy = target.mesh.position.y - py;
         const faceRight = tdx >= 0;
-        const wantY = faceRight ? 0.32 : (Math.PI - 0.32);
+        const wantY = faceRight ? 0.28 : (Math.PI - 0.28);
         pad.turretHead.rotation.y = THREE.MathUtils.lerp(pad.turretHead.rotation.y, wantY, Math.min(1, dt * 12.0));
-        const pitchA = THREE.MathUtils.clamp(Math.atan2(tdy, Math.max(0.30, Math.abs(tdx))), -0.52, 0.62);
+        const pitchA = THREE.MathUtils.clamp(Math.atan2(tdy, Math.max(0.30, Math.abs(tdx))), -0.45, 0.55);
         const signedPitch = faceRight ? pitchA : -pitchA;
         pad.pitchGroup.rotation.z = THREE.MathUtils.lerp(pad.pitchGroup.rotation.z, signedPitch, Math.min(1, dt * 12.0));
       }
@@ -6903,29 +8251,57 @@ export function createWorldRPGDefenseSubsystem(ctx) {
         pad.recoil = 1.0;
         const baseDmg = combatState.heroAtk * spec.dmgMult[lv - 1] * turretAtkBuff;
         const pen = spec.armorPen + (tInfoLoop.armorPenBonus || 0);
-        const fireOrigin = new THREE.Vector3(px, py + 0.42, 0.25);
+        const fireOrigin = new THREE.Vector3(px, py + 0.52, 0.28);
 
-        if (pad.type === 'ballista') {
-          const isCrit = Math.random() < (0.18 + (tInfoLoop.critChance || 0) * 0.5);
+        if (normType === 'ballista') {
+          const isCrit = Math.random() < (0.24 + (tInfoLoop.critChance || 0) * 0.5);
           const extraFlags = lv >= 5 ? { markSec: 4.0 } : null;
-          spawnBowArrowProjectile(fireOrigin, target, Math.round(baseDmg), isCrit, pen, 'ballista', extraFlags);
-          if (lv >= 3) {
-            const secondTarget = (inRange.length > 1 ? inRange[1].en : target);
-            const twinOrigin = new THREE.Vector3(px + 0.14, py + 0.46, 0.25);
-            spawnBowArrowProjectile(twinOrigin, secondTarget, Math.round(baseDmg * 0.72), isCrit, pen, 'ballista', extraFlags);
-          }
-        } else if (pad.type === 'cannon') {
-          const splashRad = (spec.splashRadius || 2.2) + (lv >= 5 ? 0.45 : 0.0);
-          const clusterDmg = Math.round(baseDmg * (lv >= 5 ? 1.22 : 1.0));
-          spawnGunBulletProjectile(fireOrigin, target, clusterDmg, true, true, 0, pen, 'cannon', splashRad, lv >= 3 ? 0.35 : 0);
-        } else if (pad.type === 'frost') {
-          spawnGunBulletProjectile(fireOrigin, target, Math.round(baseDmg), false, false, spec.slowSec || 3.0, pen, 'frost', 2.0, 0, {
-            brittleSec: lv >= 3 ? 3.5 : 0,
-            antiHealSec: lv >= 5 ? 4.0 : 0,
+          const targetCenter = { x: target.mesh.position.x, y: target.mesh.position.y + 0.52, z: 0.16 };
+          spawnRibbonSegment(fireOrigin, targetCenter, 0xffffff, 0.085, 0.16, true);
+          spawnOfficeTowerProjectile(fireOrigin, target, 'ballista', lv, Math.round(baseDmg), isCrit, {
+            armorPen: pen,
+            knockback: 0.35,
+            speed: 25.0,
+            extraFlags,
           });
-        } else if (pad.type === 'arc') {
-          const maxChains = spec.chains[lv - 1] || 3;
-          const chainHopRange = 3.8;
+          if (lv >= 2) {
+            const secondTarget = (inRange.length > 1 ? inRange[1].en : target);
+            const twinOrigin = new THREE.Vector3(px + 0.12, py + 0.56, 0.28);
+            const secondCenter = { x: secondTarget.mesh.position.x, y: secondTarget.mesh.position.y + 0.52, z: 0.16 };
+            spawnRibbonSegment(twinOrigin, secondCenter, 0xe0f2fe, 0.075, 0.16, true);
+            spawnOfficeTowerProjectile(twinOrigin, secondTarget, 'ballista', lv, Math.round(baseDmg * 0.78), isCrit, {
+              armorPen: pen,
+              knockback: 0.32,
+              speed: 25.0,
+              extraFlags,
+            });
+          }
+        } else if (normType === 'cannon') {
+          const splashRad = (spec.splashRadius || 2.35) + (lv >= 5 ? 0.55 : 0.0);
+          const clusterDmg = Math.round(baseDmg * (lv >= 5 ? 1.25 : 1.0));
+          spawnOfficeTowerProjectile(fireOrigin, target, 'cannon', lv, clusterDmg, true, {
+            isExplosive: true,
+            splashRadius: splashRad,
+            stunSec: lv >= 3 ? 0.38 : 0,
+            armorPen: pen,
+            knockback: 0.85,
+          });
+        } else if (normType === 'frost') {
+          spawnShockwaveRing({ x: px, y: py + 0.35 }, 0x38bdf8, 1.35 + lv * 0.18);
+          spawnOfficeTowerProjectile(fireOrigin, target, 'frost', lv, Math.round(baseDmg), false, {
+            isFrostSplash: true,
+            slowSec: (spec.slowSec || 3.4) + lv * 0.25,
+            splashRadius: 2.1 + lv * 0.18,
+            stunSec: lv >= 4 ? 0.45 : 0,
+            armorPen: pen,
+            extraFlags: {
+              brittleSec: lv >= 3 ? 3.5 : 0,
+              antiHealSec: lv >= 2 ? 4.0 : 0,
+            },
+          });
+        } else if (normType === 'arc') {
+          const maxChains = (spec.chains && spec.chains[lv - 1]) || 3;
+          const chainHopRange = 4.2;
           const visited = new Set([target]);
           const targets = [target];
           let currentNode = target;
@@ -6946,23 +8322,26 @@ export function createWorldRPGDefenseSubsystem(ctx) {
             targets.push(nextBest);
             currentNode = nextBest;
           }
+          // Launch 3D Express Shuttle Bus at lead target + chain ram all linked enemies!
+          spawnOfficeTowerProjectile(fireOrigin, target, 'arc', lv, Math.round(baseDmg), true, {
+            armorPen: Math.min(1.0, pen + lv * 0.06),
+            stunSec: lv >= 5 ? 0.35 : 0.18,
+            knockback: 0.72,
+            extraFlags: { arcShatter: lv >= 4 },
+          });
           const linePts = [fireOrigin];
-          targets.forEach((tg) => {
+          targets.forEach((tg, tidx) => {
             linePts.push(new THREE.Vector3(tg.mesh.position.x, tg.mesh.position.y + 0.55, 0.18));
-            const idx = activeEnemies.indexOf(tg);
-            if (idx !== -1) {
-              damageEnemy(idx, Math.round(baseDmg), true, 0, 0.30, 0.25, lv >= 3 ? 0.68 : pen, 'arc', {
-                arcShatter: lv >= 4,
-              });
+            if (tidx > 0) {
+              const idx = activeEnemies.indexOf(tg);
+              if (idx !== -1) {
+                damageEnemy(idx, Math.round(baseDmg * 0.82), true, 0, 0.25, 0.35, Math.min(1.0, pen + lv * 0.06), 'arc', {
+                  arcShatter: lv >= 4,
+                });
+              }
             }
           });
-          if (linePts.length > 1) spawnChainLightningVFX(linePts, spec.accentHex);
-        } else if (pad.type === 'sniper') {
-          const sniperPen = Math.min(1.0, 0.85 + (lv - 1) * 0.0375 + (tInfoLoop.armorPenBonus || 0));
-          spawnSniperBeamVFX(fireOrigin, target.mesh.position);
-          spawnShockwaveRing(target.mesh.position, 0xe879f9, 1.35);
-          const idx = activeEnemies.indexOf(target);
-          if (idx !== -1) damageEnemy(idx, Math.round(baseDmg), true, 0, 0.22, 0.60, sniperPen, 'sniper');
+          if (linePts.length > 1) spawnChainLightningVFX(linePts, lv >= 5 ? 0xfde047 : 0x38bdf8);
         }
       }
     }
@@ -6972,18 +8351,19 @@ export function createWorldRPGDefenseSubsystem(ctx) {
     if (combatState.coachEvalTimer >= 2.8) {
       combatState.coachEvalTimer = 0;
       const tips = combatState.telemetry?.tipsShown || {};
-      const emptyCount = buildPads.filter((p) => !p.type).length;
+      const maxSlotsNow = getMaxTowerSlots();
+      const activeCntNow = getActiveTowerCount();
       const hasFrost = buildPads.some((p) => p.type === 'frost');
-      const hasPierce = buildPads.some((p) => p.type === 'arc' || p.type === 'sniper');
-      if (!tips.emptyPad && emptyCount >= 2 && (rpgState.gold || 0) >= 120) {
+      const hasPierce = buildPads.some((p) => p.type === 'arc' || p.type === 'cannon');
+      if (!tips.emptyPad && activeCntNow < maxSlotsNow && (rpgState.gold || 0) >= getRandomSummonCost()) {
         tips.emptyPad = true;
-        showLiveCoachingToast('💡 바닥의 빛나는 패드를 클릭해 포탑을 추가 건설하세요!');
+        showLiveCoachingToast(`💡 타워 슬롯 확장 가능 (${activeCntNow}/${maxSlotsNow}기)! 빈 패드를 클릭해 배치하세요!`);
       } else if (!tips.shieldTip && !hasPierce && aliveEnemies.some((e) => e.roleKey === 'shield_tank' && e.shieldHp > 0)) {
         tips.shieldTip = true;
-        showLiveCoachingToast('🛡️ 방패병 돌진! ⚡ 번개 또는 🎯 스나이퍼 포탑이 유리합니다.');
+        showLiveCoachingToast('🛡️ 방패병 돌진! 📩 사직서 박격포 또는 🚌 칼퇴 셔틀버스가 유리합니다.');
       } else if (!tips.shamanTip && !hasFrost && aliveEnemies.some((e) => e.roleKey === 'support_shaman')) {
         tips.shamanTip = true;
-        showLiveCoachingToast('🚩 주술사 회복 중! ❄️ 서리 프리즘이나 [Q] 유성우로 끊으세요.');
+        showLiveCoachingToast('🚩 주술사 회복 중! ⏰ 칼퇴 알람탑이나 [Q] 유성우로 끊으세요.');
       }
     }
 
@@ -6994,9 +8374,9 @@ export function createWorldRPGDefenseSubsystem(ctx) {
         combatState.enemiesToSpawn -= 1;
         const nextSpec = (combatState.spawnQueue && combatState.spawnQueue.length > 0)
           ? combatState.spawnQueue.shift()
-          : { zoneIdx: Math.floor(Math.random() * 4), isBoss: false, roleKey: null, delay: 1.05 };
+          : { zoneIdx: Math.floor(Math.random() * 4), isBoss: false, roleKey: null, officeId: null, delay: 1.05 };
         combatState.spawnTimer = nextSpec.delay || (0.65 + Math.random() * 1.15);
-        spawnDesktopStageEnemy(combatState.wave, nextSpec.zoneIdx, !!nextSpec.isBoss, nextSpec.roleKey);
+        spawnDesktopStageEnemy(combatState.wave, nextSpec.zoneIdx, !!nextSpec.isBoss, nextSpec.roleKey, nextSpec.officeId || null);
       }
     }
 
@@ -7161,6 +8541,22 @@ export function createWorldRPGDefenseSubsystem(ctx) {
       }
     }
 
+    // 4B-0. Animate Desktop Icon / Folder / File Barricade Hit-Shake
+    for (let bi = 0; bi < desktopIconBarricades.length; bi++) {
+      const bar = desktopIconBarricades[bi];
+      if (bar.hitFlashTimer > 0) {
+        bar.hitFlashTimer = Math.max(0, bar.hitFlashTimer - dt);
+        if (bar.mesh && !bar.destroyed) {
+          const env = bar.hitFlashTimer / 0.26;
+          bar.mesh.rotation.z = Math.sin(elapsed * 46.0) * env * 0.16;
+          bar.mesh.scale.setScalar(0.50 + env * 0.08);
+        }
+      } else if (bar.mesh && !bar.destroyed) {
+        bar.mesh.rotation.z = 0;
+        bar.mesh.scale.setScalar(0.54);
+      }
+    }
+
     // 4B. Update 22-Joint Articulated Monsters
     for (let i = activeEnemies.length - 1; i >= 0; i--) {
       const e = activeEnemies[i];
@@ -7193,10 +8589,13 @@ export function createWorldRPGDefenseSubsystem(ctx) {
         e.hitFlashTimer = Math.max(0, e.hitFlashTimer - dt);
         const flashIntensity = e.hitFlashTimer > 0
           ? Math.min(0.55, (e.hitFlashTimer / 0.14) * 0.55)
-          : (e.isBoss ? 0.14 : 0.0);
+          : (e.isBoss ? (e.phase2Triggered ? 0.34 : 0.16) : 0.0);
         for (let m = 0; m < e.bodyMats.length; m++) {
           if (e.bodyMats[m] && e.bodyMats[m].emissive) e.bodyMats[m].emissiveIntensity = flashIntensity;
         }
+      }
+      if (e.bossAuraMesh) {
+        e.bossAuraMesh.rotation.z = elapsed * (e.phase2Triggered ? 2.4 : 1.1);
       }
 
       e.hitSquash += (0 - e.hitSquash) * Math.min(1, dt * 12.0);
@@ -7280,67 +8679,100 @@ export function createWorldRPGDefenseSubsystem(ctx) {
       const attackingHero = heroAlive && distToHero <= engageRange && distToHero <= distToPartner;
       const attackingPartner = !attackingHero && partnerAlive && distToPartner <= engageRange;
       const attackingBase = !attackingHero && !attackingPartner && distToBase <= (e.roleKey === 'arcane_ranger' ? engageRange : (e.isBoss ? 1.35 : 1.05));
-      const isMoving = !attackingHero && !attackingPartner && !attackingBase && e.stunTimer <= 0;
+
+      // Detect if an intact Desktop Folder / File Barricade is blocking this enemy's path
+      let blockingBarricade = null;
+      if (!attackingHero && !attackingPartner && !attackingBase) {
+        if (e.collidedBarricade && !e.collidedBarricade.destroyed && e.collidedBarricade.hp > 0) {
+          const cd = Math.hypot(e.collidedBarricade.wx - e.mesh.position.x, e.collidedBarricade.wy - e.mesh.position.y);
+          if (cd <= (e.collidedBarricade.radius || 0.40) + (e.isBoss ? 0.34 : 0.22)) {
+            blockingBarricade = e.collidedBarricade;
+          } else {
+            e.collidedBarricade = null;
+          }
+        }
+        if (!blockingBarricade) {
+          let bestBarD = 999;
+          for (let bIdx = 0; bIdx < desktopIconBarricades.length; bIdx++) {
+            const bar = desktopIconBarricades[bIdx];
+            if (bar.destroyed || (bar.hp !== undefined && bar.hp <= 0)) continue;
+            const bx = bar.wx - e.mesh.position.x;
+            const by = bar.wy - e.mesh.position.y;
+            const bDist = Math.hypot(bx, by);
+            const bashReach = (bar.radius || 0.40) + (e.isBoss ? 0.28 : 0.18);
+            if (bDist <= bashReach && bDist < bestBarD) {
+              const dotToBase = (bx * dxBase + by * dyBase) / (Math.max(0.01, bDist) * Math.max(0.01, distToBase));
+              if (dotToBase > 0.25 || bDist <= (bar.radius || 0.40) + 0.08) {
+                bestBarD = bDist;
+                blockingBarricade = bar;
+              }
+            }
+          }
+        }
+      }
+      const attackingBarricade = !attackingHero && !attackingPartner && !attackingBase && blockingBarricade !== null;
+      const isMoving = !attackingHero && !attackingPartner && !attackingBase && !attackingBarricade && e.stunTimer <= 0;
       const spdMult = e.stunTimer > 0 ? 0.0 : (e.slowTimer > 0 ? 0.52 : 1.0);
 
       let facingSign = 1;
-      let moveDirX = attackingHero ? dxHero : (attackingPartner ? dxPartner : dxBase);
-      let moveDirY = attackingHero ? dyHero : (attackingPartner ? dyPartner : dyBase);
+      let moveDirX = attackingHero ? dxHero : (attackingPartner ? dxPartner : (attackingBarricade ? (blockingBarricade.wx - e.mesh.position.x) : dxBase));
+      let moveDirY = attackingHero ? dyHero : (attackingPartner ? dyPartner : (attackingBarricade ? (blockingBarricade.wy - e.mesh.position.y) : dyBase));
       if (isMoving) {
-        const steerToPartner = partnerAlive && distToPartner < 3.6 && distToPartner <= distToHero;
-        const steerToHero = heroAlive && !steerToPartner && distToHero < 3.4;
+        const steerToPartner = partnerAlive && distToPartner < 2.2 && distToPartner <= distToHero;
+        const steerToHero = heroAlive && !steerToPartner && distToHero < 2.1;
 
-        // Chokepoint Waypoint Routing through build-pad kill-zone (#11) + Shaman Rear-Support Trailing (#13)
         let navGoalX = baseX;
         let navGoalY = baseY;
         const lanePts = LANE_WAYPOINTS[e.zoneIdx || 0] || LANE_WAYPOINTS[0];
         if (!e.waypointReached && lanePts && lanePts.length > 0) {
-          const wp = lanePts[0];
-          const wpX = THREE.MathUtils.lerp(xMin, xMax, wp.u);
-          const wpY = THREE.MathUtils.lerp(yMin, yMax, wp.v);
-          if (Math.hypot(wpX - e.mesh.position.x, wpY - e.mesh.position.y) <= 1.55 || distToBase <= Math.hypot(wpX - baseX, wpY - baseY)) {
-            e.waypointReached = true;
+          const wpIdx = Math.max(0, Math.min(lanePts.length - 1, e.waypointIdx || 0));
+          const wp = lanePts[wpIdx] || lanePts[0];
+          const wpU = Number.isFinite(wp.nx) ? wp.nx : (Number.isFinite(wp.u) ? wp.u : 0.35);
+          const wpV = Number.isFinite(wp.ny) ? wp.ny : (Number.isFinite(wp.v) ? wp.v : 0.35);
+          const nextWpRef = lanePts[Math.min(lanePts.length - 1, wpIdx + 1)] || wp;
+          const prevWpRef = lanePts[Math.max(0, wpIdx - 1)] || wp;
+          const segDx = ((nextWpRef.nx ?? 0.5) - (prevWpRef.nx ?? 0.5)) * (xMax - xMin);
+          const segDy = ((nextWpRef.ny ?? 0.5) - (prevWpRef.ny ?? 0.5)) * (yMax - yMin);
+          const segLen = Math.max(0.01, Math.hypot(segDx, segDy));
+          const latOff = e.isBoss ? 0 : (e.laneOffset || 0);
+          const wpX = THREE.MathUtils.lerp(xMin, xMax, wpU) + (-segDy / segLen) * latOff;
+          const wpY = THREE.MathUtils.lerp(yMin, yMax, wpV) + (segDx / segLen) * latOff;
+          if (Math.hypot(wpX - e.mesh.position.x, wpY - e.mesh.position.y) <= 0.78) {
+            if (wpIdx + 1 < lanePts.length) {
+              e.waypointIdx = wpIdx + 1;
+              const nextWp = lanePts[e.waypointIdx];
+              const nU = Number.isFinite(nextWp.nx) ? nextWp.nx : (Number.isFinite(nextWp.u) ? nextWp.u : 0.25);
+              const nV = Number.isFinite(nextWp.ny) ? nextWp.ny : (Number.isFinite(nextWp.v) ? nextWp.v : 0.25);
+              navGoalX = THREE.MathUtils.lerp(xMin, xMax, nU) + (-segDy / segLen) * latOff;
+              navGoalY = THREE.MathUtils.lerp(yMin, yMax, nV) + (segDx / segLen) * latOff;
+            } else {
+              e.waypointReached = true;
+            }
           } else {
             navGoalX = wpX;
             navGoalY = wpY;
-          }
-        }
-        if (e.roleKey === 'support_shaman') {
-          let frontAlly = null;
-          let bestFrontDist = 999;
-          for (let j = 0; j < activeEnemies.length; j++) {
-            const ally = activeEnemies[j];
-            if (ally === e || ally.dyingTimer >= 0 || ally.roleKey === 'support_shaman') continue;
-            const dAll = Math.hypot(ally.mesh.position.x - e.mesh.position.x, ally.mesh.position.y - e.mesh.position.y);
-            if (dAll < 4.5 && dAll < bestFrontDist) {
-              bestFrontDist = dAll;
-              frontAlly = ally;
-            }
-          }
-          if (frontAlly) {
-            const toBaseLen = Math.max(0.1, Math.hypot(baseX - frontAlly.mesh.position.x, baseY - frontAlly.mesh.position.y));
-            navGoalX = frontAlly.mesh.position.x - ((baseX - frontAlly.mesh.position.x) / toBaseLen) * 1.8;
-            navGoalY = frontAlly.mesh.position.y - ((baseY - frontAlly.mesh.position.y) / toBaseLen) * 1.8;
           }
         }
 
         const dxGoal = navGoalX - e.mesh.position.x;
         const dyGoal = navGoalY - e.mesh.position.y;
         const targetDx = steerToPartner ? dxPartner : (steerToHero ? dxHero : dxGoal);
-        const targetDy = steerToPartner ? dyPartner : (steerToHero ? dyPartner : dyGoal);
+        const targetDy = steerToPartner ? dyPartner : (steerToHero ? dyHero : dyGoal);
         const targetDist = Math.max(0.001, Math.hypot(targetDx, targetDy));
 
         let sepX = 0, sepY = 0;
-        for (let j = 0; j < activeEnemies.length; j++) {
+        const jStart = Math.max(0, i - 10);
+        const jEnd = Math.min(activeEnemies.length, i + 10);
+        for (let j = jStart; j < jEnd; j++) {
           if (i === j) continue;
           const other = activeEnemies[j];
           if (other.dyingTimer >= 0) continue;
           const sx = e.mesh.position.x - other.mesh.position.x;
           const sy = e.mesh.position.y - other.mesh.position.y;
           const sd = Math.hypot(sx, sy);
-          if (sd > 0.001 && sd < 1.15) {
-            sepX += (sx / sd) * 0.45;
-            sepY += (sy / sd) * 0.45;
+          if (sd > 0.001 && sd < 0.52) {
+            sepX += (sx / sd) * 0.42;
+            sepY += (sy / sd) * 0.42;
           }
         }
         const sepMag = Math.hypot(sepX, sepY);
@@ -7354,23 +8786,116 @@ export function createWorldRPGDefenseSubsystem(ctx) {
         moveDirX = dirX;
         moveDirY = dirY;
         const dirLen = Math.hypot(dirX, dirY) || 1.0;
-        const moveStep = e.speed * spdMult * dt;
 
-        e.mesh.position.x = Math.max(xMin + 0.5, Math.min(xMax - 0.5, e.mesh.position.x + (dirX / dirLen) * moveStep));
-        e.mesh.position.y = Math.max(yMin + 0.4, Math.min(yMax - 0.9, e.mesh.position.y + (dirY / dirLen) * moveStep));
-        e.mesh.position.z = 0.0;
+        // Check Desktop Icon / Excel (.xlsx) Barricade Slow Aura & Office Enemy Speed Gimmicks
+        let iconAuraMult = 1.0;
+        for (let bIdx = 0; bIdx < desktopIconBarricades.length; bIdx++) {
+          const bar = desktopIconBarricades[bIdx];
+          if (bar.destroyed) continue;
+          const dBar = Math.hypot(e.mesh.position.x - bar.wx, e.mesh.position.y - bar.wy);
+          if (bar.kind === 'xlsx' && dBar <= 1.75) {
+            iconAuraMult = 0.82; // 📊 Excel Data Slow Barricade (-18% move speed)
+            break;
+          }
+        }
+        if (e.officeId === 'overtime_clock' && e.slowTimer <= 0) {
+          iconAuraMult *= 1.18; // ⏰ 야근 시계 직선 가속
+        }
+
+        const moveStep = e.speed * spdMult * iconAuraMult * dt;
+        let nextX = e.mesh.position.x + (dirX / dirLen) * moveStep;
+        let nextY = e.mesh.position.y + (dirY / dirLen) * moveStep;
+
+        // Desktop Icon / Folder / Document 3D Barricade Hard Push-Out & Energy Wall Segment Blocking
+        for (let bIdx = 0; bIdx < desktopIconBarricades.length; bIdx++) {
+          const bar = desktopIconBarricades[bIdx];
+          if (bar.destroyed || (bar.hp !== undefined && bar.hp <= 0)) continue;
+          const bx = nextX - bar.wx;
+          const by = nextY - bar.wy;
+          const bDist = Math.hypot(bx, by);
+          const minClear = (bar.radius || 0.40) + (e.isBoss ? 0.24 : 0.14);
+          if (bDist > 0.001 && bDist < minClear) {
+            const overlap = minClear - bDist;
+            const nx = bx / bDist;
+            const ny = by / bDist;
+            nextX += nx * overlap;
+            nextY += ny * overlap;
+            e.collidedBarricade = bar;
+          }
+        }
+        // Prevent enemies from walking through connected laser barrier walls between nearby intact icons
+        for (let wi = 0; wi < desktopWallLinks.length; wi++) {
+          const lnk = desktopWallLinks[wi];
+          const a = lnk.a;
+          const b = lnk.b;
+          if (!a || !b || a.destroyed || b.destroyed || a.hp <= 0 || b.hp <= 0) continue;
+          const abx = b.wx - a.wx;
+          const aby = b.wy - a.wy;
+          const abLen2 = abx * abx + aby * aby;
+          if (abLen2 <= 0.01) continue;
+          const tSeg = Math.max(0, Math.min(1, ((nextX - a.wx) * abx + (nextY - a.wy) * aby) / abLen2));
+          const cx = a.wx + tSeg * abx;
+          const cy = a.wy + tSeg * aby;
+          const wxOff = nextX - cx;
+          const wyOff = nextY - cy;
+          const dWall = Math.hypot(wxOff, wyOff);
+          const minWallClear = 0.32;
+          if (dWall < minWallClear) {
+            const abLen = Math.sqrt(abLen2);
+            const pushX = dWall > 0.001 ? (wxOff / dWall) : (-aby / abLen);
+            const pushY = dWall > 0.001 ? (wyOff / dWall) : (abx / abLen);
+            nextX = cx + pushX * minWallClear;
+            nextY = cy + pushY * minWallClear;
+            // Assign closer endpoint icon as bash target if blocked
+            const dA = Math.hypot(nextX - a.wx, nextY - a.wy);
+            const dB = Math.hypot(nextX - b.wx, nextY - b.wy);
+            e.collidedBarricade = dA <= dB ? a : b;
+          }
+        }
+
+        if (Number.isFinite(nextX) && Number.isFinite(nextY)) {
+          e.mesh.position.x = Math.max(xMin + 0.5, Math.min(xMax - 0.5, nextX));
+          e.mesh.position.y = Math.max(yMin + 0.4, Math.min(yMax - 0.9, nextY));
+          e.mesh.position.z = 0.0;
+        }
+
+        // Office Enemy Periodic Signature Callout Speech / Gimmick
+        if (e.callout && typeof e.shoutCooldown === 'number') {
+          e.shoutCooldown -= dt;
+          if (e.shoutCooldown <= 0) {
+            e.shoutCooldown = 7.5 + Math.random() * 5.0;
+            if (e.officeId === 'dept_manager') {
+              // 04 부장님: Cleanse slow on nearby allies
+              for (let k = 0; k < activeEnemies.length; k++) {
+                const ally = activeEnemies[k];
+                if (ally.dyingTimer < 0 && Math.hypot(ally.mesh.position.x - e.mesh.position.x, ally.mesh.position.y - e.mesh.position.y) <= 2.6) {
+                  ally.slowTimer = 0;
+                }
+              }
+            }
+            if (Math.random() < 0.42) {
+              spawnFloatText(e.callout, e.mesh.position, e.officeSpec?.accentCss || '#fde047', 0.88);
+            }
+          }
+        }
 
         facingSign = dirX >= 0 ? 1 : -1;
         const desiredYaw = facingSign * (0.85 - THREE.MathUtils.clamp(dirY / dirLen, -0.35, 0.35) * 0.22);
         e.modelHolder.rotation.y = THREE.MathUtils.lerp(e.modelHolder.rotation.y, desiredYaw, Math.min(1, dt * 8.0));
       } else {
-        const lookDx = attackingHero ? dxHero : (attackingPartner ? dxPartner : dxBase);
+        const lookDx = attackingHero
+          ? dxHero
+          : (attackingPartner
+            ? dxPartner
+            : (attackingBarricade && blockingBarricade ? (blockingBarricade.wx - e.mesh.position.x) : dxBase));
         facingSign = lookDx >= 0 ? 1 : -1;
         e.modelHolder.rotation.y = THREE.MathUtils.lerp(e.modelHolder.rotation.y, facingSign * 0.85, Math.min(1, dt * 10));
 
         e.atkCooldown -= dt;
         if (e.atkCooldown <= 0 && e.stunTimer <= 0) {
-          e.atkCooldown = e.roleKey === 'arcane_ranger' ? 2.2 : (e.isBoss ? 1.45 : 1.65);
+          e.atkCooldown = attackingBarricade
+            ? (e.isBoss ? 0.62 : 0.78)
+            : (e.roleKey === 'arcane_ranger' ? 2.2 : (e.isBoss ? 1.45 : 1.65));
           e.attackWindup = 1.0;
           setEnemyAnimState(e, 'ATTACK', 0.10);
           if (e.animFsm && e.animFsm.currentAction) {
@@ -7380,9 +8905,18 @@ export function createWorldRPGDefenseSubsystem(ctx) {
           const impactAttackingHero = attackingHero;
           const impactAttackingPartner = attackingPartner;
           const impactAttackingBase = attackingBase;
+          const impactAttackingBarricade = attackingBarricade;
+          const targetBarObj = blockingBarricade;
           const atkRole = e.isBoss ? 'boss' : (e.roleKey || 'vanguard');
           const runImpact = () => {
             if (e.disposed || e.dyingTimer >= 0 || (combatState.mode !== 'SKIRMISH' && combatState.mode !== 'WAVE_DEFENSE')) return;
+            if (impactAttackingBarricade && targetBarObj) {
+              const broken = damageDesktopIconBarricade(targetBarObj, e.isBoss ? 2 : 1, e);
+              if (broken && e.collidedBarricade === targetBarObj) {
+                e.collidedBarricade = null;
+              }
+              return;
+            }
             if (e.roleKey === 'arcane_ranger') {
               const tType = impactAttackingHero ? 'hero' : (impactAttackingPartner ? 'partner' : 'base');
               const tPos = impactAttackingHero ? stageGroup.position : (impactAttackingPartner && partnerStageGroup ? partnerStageGroup.position : { x: baseX, y: baseY });
@@ -7431,7 +8965,7 @@ export function createWorldRPGDefenseSubsystem(ctx) {
     if (combatState.heroReviveTimer > 0) {
       combatState.heroReviveTimer = Math.max(0, combatState.heroReviveTimer - dt);
       if (typeof playAnimation === 'function') playAnimation('Idle');
-      stageGroup.position.set(baseX + 0.95, baseY + 0.08, 0.0);
+      stageGroup.position.set(baseX - 1.55, baseY + 1.05, 0.0);
       if (combatState.heroReviveTimer <= 0) {
         combatState.heroHp = Math.round(combatState.heroMaxHp * 0.60);
         combatState.heroInvulnTimer = 2.2;
@@ -7439,6 +8973,64 @@ export function createWorldRPGDefenseSubsystem(ctx) {
         spawnFloatText('💚 영웅 부활!! (2.2s 무적)', stageGroup.position, '#4ade80', 1.15);
       }
     }
+
+    // Kingshot Coin Collection Physics & Hero Walk-On Auto-Build Plots
+    for (let ci = activeGoldCoins.length - 1; ci >= 0; ci--) {
+      const c = activeGoldCoins[ci];
+      c.mesh.rotation.y += dt * 7.5;
+      if (c.hopTimer < c.hopDur) {
+        c.hopTimer += dt;
+        const u = Math.min(1.0, c.hopTimer / c.hopDur);
+        c.mesh.position.x = THREE.MathUtils.lerp(c.mesh.position.x, c.targetX, dt * 8.0);
+        c.mesh.position.y = THREE.MathUtils.lerp(c.mesh.position.y, c.targetY, dt * 8.0);
+        c.mesh.position.z = 0.16 + Math.sin(u * Math.PI) * 0.65;
+      } else {
+        c.restTimer -= dt;
+        const dHeroCoin = Math.hypot(stageGroup.position.x - c.mesh.position.x, stageGroup.position.y - c.mesh.position.y);
+        if (dHeroCoin <= 2.4 || c.restTimer <= 0) {
+          c.magnetized = true;
+        }
+        if (c.magnetized) {
+          const hx = stageGroup.position.x - c.mesh.position.x;
+          const hy = stageGroup.position.y + 0.55 - c.mesh.position.y;
+          const hd = Math.hypot(hx, hy);
+          if (hd <= 0.45) {
+            projectilesGroup.remove(c.mesh);
+            activeGoldCoins.splice(ci, 1);
+            continue;
+          }
+          const cStep = Math.min(hd, 16.5 * dt);
+          c.mesh.position.x += (hx / Math.max(0.01, hd)) * cStep;
+          c.mesh.position.y += (hy / Math.max(0.01, hd)) * cStep;
+          c.mesh.position.z = 0.25;
+        } else {
+          c.mesh.position.z = 0.14;
+        }
+      }
+    }
+
+    if (combatState.heroReviveTimer <= 0) {
+      for (let pi = 0; pi < buildPads.length; pi++) {
+        const pad = buildPads[pi];
+        if (!pad || pad.type || pad.isLocked) continue;
+        const dPad = Math.hypot(stageGroup.position.x - pad.group.position.x, stageGroup.position.y - pad.group.position.y);
+        const needCost = pad.plotCost || 20;
+        if (dPad <= 1.25 && (rpgState.gold || 0) >= needCost) {
+          pad.walkBuildProgress = Math.min(1.0, (pad.walkBuildProgress || 0) + dt * 2.4);
+          if (pad.walkRingMesh) {
+            pad.walkRingMesh.visible = true;
+            pad.walkRingMesh.scale.setScalar(0.6 + pad.walkBuildProgress * 0.55);
+          }
+          if (pad.walkBuildProgress >= 1.0) {
+            quickBuildKingshotTowerAtPad(pad, 'ballista');
+          }
+        } else {
+          pad.walkBuildProgress = Math.max(0, (pad.walkBuildProgress || 0) - dt * 3.0);
+          if (pad.walkRingMesh) pad.walkRingMesh.visible = pad.walkBuildProgress > 0.05;
+        }
+      }
+    }
+
     let targetEnemy = combatState.heroReviveTimer > 0 ? null : combatState.lockedTarget;
     if (combatState.heroReviveTimer <= 0 && (combatState.retargetTimer <= 0 || !targetEnemy || targetEnemy.hp <= 0 || targetEnemy.dyingTimer >= 0 || !activeEnemies.includes(targetEnemy))) {
       combatState.retargetTimer = 0.55;
@@ -7541,6 +9133,44 @@ export function createWorldRPGDefenseSubsystem(ctx) {
       }
     };
 
+    // Manual Movement (Arrow keys or Click/Drag on battlefield) + Simultaneous Rapid Arrow Fire!
+    let manualMoving = false;
+    if (combatState.heroReviveTimer <= 0) {
+      let ax = 0;
+      let ay = 0;
+      if (heldArrowKeys.has('ArrowLeft')) ax -= 1;
+      if (heldArrowKeys.has('ArrowRight')) ax += 1;
+      if (heldArrowKeys.has('ArrowUp')) ay += 1;
+      if (heldArrowKeys.has('ArrowDown')) ay -= 1;
+      const moveSpeedHero = 5.4 * Math.min(1.55, hasteMult) * combatState.bentoSpdMult;
+      if (ax !== 0 || ay !== 0) {
+        manualMoving = true;
+        const aLen = Math.hypot(ax, ay);
+        stageGroup.position.x = THREE.MathUtils.clamp(stageGroup.position.x + (ax / aLen) * moveSpeedHero * dt, xMin + 0.7, xMax - 0.7);
+        stageGroup.position.y = THREE.MathUtils.clamp(stageGroup.position.y + (ay / aLen) * moveSpeedHero * dt, yMin + 0.5, yMax - 0.85);
+        stageGroup.position.z = 0.0;
+        if (!targetEnemy && typeof setStageYawOverride === 'function') setStageYawOverride(ax >= 0 ? 1.05 : -1.05);
+      } else if (combatState.manualMoveTarget) {
+        const mdx = combatState.manualMoveTarget.x - stageGroup.position.x;
+        const mdy = combatState.manualMoveTarget.y - stageGroup.position.y;
+        const md = Math.hypot(mdx, mdy);
+        if (md > 0.16) {
+          manualMoving = true;
+          const step = Math.min(md, moveSpeedHero * dt);
+          stageGroup.position.x += (mdx / md) * step;
+          stageGroup.position.y += (mdy / md) * step;
+          stageGroup.position.z = 0.0;
+          if (!targetEnemy && typeof setStageYawOverride === 'function') setStageYawOverride(mdx >= 0 ? 1.05 : -1.05);
+        } else {
+          combatState.manualMoveTarget = null;
+        }
+      }
+      if (combatState.manualMoveClearCd > 0) {
+        combatState.manualMoveClearCd -= dt;
+        if (combatState.manualMoveClearCd <= 0 && !combatState.manualPointerDown) combatState.manualMoveTarget = null;
+      }
+    }
+
     if (targetEnemy) {
       const dx = targetEnemy.mesh.position.x - stageGroup.position.x;
       const dy = targetEnemy.mesh.position.y - stageGroup.position.y;
@@ -7549,64 +9179,93 @@ export function createWorldRPGDefenseSubsystem(ctx) {
       const desiredYaw = dirSign * (1.08 - THREE.MathUtils.clamp(dy / Math.max(0.5, dist), -0.35, 0.35) * 0.18);
       if (typeof setStageYawOverride === 'function') setStageYawOverride(desiredYaw);
 
-      // Smoothly track target vertical elevation for aimed Gun & Bow shots
       const targetAimPitch = THREE.MathUtils.clamp(Math.atan2(dy, Math.max(0.6, Math.abs(dx))), -0.68, 0.68);
       combatState.aimPitch = THREE.MathUtils.lerp(combatState.aimPitch || 0, targetAimPitch, Math.min(1, dt * 10.0));
 
-      const shouldKiteBack = wepSpec.isRanged && dist < 2.25 && combatState.slashAnimTimer <= 0 && (stageGroup.position.x > xMin + 1.4);
-      if (dist > wepSpec.engageRange && combatState.slashAnimTimer <= 0) {
-        if (typeof playAnimation === 'function') playAnimation('Run');
-        if (typeof setHeroAnimTimeScale === 'function') setHeroAnimTimeScale(0.92);
-        const heroMoveSpeed = 4.65 * Math.min(1.55, hasteMult) * combatState.bentoSpdMult;
-        const step = Math.min(dist - wepSpec.engageRange * 0.88, heroMoveSpeed * dt);
-        stageGroup.position.x = Math.max(xMin + 0.6, Math.min(xMax - 0.6, stageGroup.position.x + (dx / dist) * step));
-        stageGroup.position.y = Math.max(yMin + 0.4, Math.min(yMax - 0.9, stageGroup.position.y + (dy / dist) * step));
-        stageGroup.position.z = 0.0;
-      } else {
-        if (shouldKiteBack && dist > 0.05) {
-          const kiteStep = 2.15 * dt;
+      const kingshotFireRange = Math.max(8.2, wepSpec.engageRange || 7.4);
+      if (!manualMoving) {
+        const shouldKiteBack = dist < 2.35 && combatState.slashAnimTimer <= 0 && (stageGroup.position.x < xMax - 1.2);
+        if (dist > kingshotFireRange && combatState.slashAnimTimer <= 0) {
+          if (typeof playAnimation === 'function') playAnimation('Run');
+          if (typeof setHeroAnimTimeScale === 'function') setHeroAnimTimeScale(0.96);
+          const heroMoveSpeed = 4.9 * Math.min(1.55, hasteMult) * combatState.bentoSpdMult;
+          const step = Math.min(dist - kingshotFireRange * 0.85, heroMoveSpeed * dt);
+          stageGroup.position.x = Math.max(xMin + 0.6, Math.min(xMax - 0.6, stageGroup.position.x + (dx / dist) * step));
+          stageGroup.position.y = Math.max(yMin + 0.4, Math.min(yMax - 0.9, stageGroup.position.y + (dy / dist) * step));
+          stageGroup.position.z = 0.0;
+        } else if (shouldKiteBack && dist > 0.05) {
+          if (typeof playAnimation === 'function') playAnimation('Walk');
+          const kiteStep = 2.35 * dt;
           stageGroup.position.x = Math.max(xMin + 0.6, Math.min(xMax - 0.6, stageGroup.position.x - (dx / dist) * kiteStep));
           stageGroup.position.y = Math.max(yMin + 0.4, Math.min(yMax - 0.9, stageGroup.position.y - (dy / dist) * kiteStep * 0.5));
+        } else if (typeof playAnimation === 'function' && combatState.slashAnimTimer <= 0) {
+          playAnimation('Idle');
         }
-        if (typeof setHeroAnimTimeScale === 'function') setHeroAnimTimeScale(1.0);
-        if (typeof playAnimation === 'function' && combatState.slashAnimTimer <= 0) playAnimation(shouldKiteBack ? 'Walk' : 'Idle');
-        const effectiveRate = Math.min(2.60, combatState.bentoSpdMult * hasteMult);
+      } else if (typeof playAnimation === 'function') {
+        playAnimation('Run');
+      }
+
+      // Kingshot Hero shoots rapid multi-arrows while running OR standing, plus equips selected weapon special!
+      if (dist <= kingshotFireRange) {
+        const effectiveRate = Math.min(2.80, combatState.bentoSpdMult * hasteMult * 1.45);
         combatState.attackCooldown -= dt * effectiveRate;
-        if (combatState.attackCooldown <= 0 && combatState.slashAnimTimer <= 0) {
-          combatState.attackCooldown = 1.0 / Math.max(0.35, combatState.heroAps);
+        if (combatState.attackCooldown <= 0) {
+          combatState.attackCooldown = 1.0 / Math.max(0.55, combatState.heroAps * 1.65);
           combatState.comboStep = (combatState.comboStep + 1) % 3;
           const isThirdCombo = combatState.comboStep === 2;
-          const critChance = 0.20 + (tInfoLoop.critChance || 0);
+          const critChance = 0.22 + (tInfoLoop.critChance || 0);
           const critMult = Math.max(1.25, tInfoLoop.critMult || 1.50);
           const isCrit = isThirdCombo || Math.random() < critChance;
-          const dmg = combatState.heroAtk * combatState.bentoAtkMult * rageMult * (isThirdCombo ? Math.max(1.42, critMult) : (isCrit ? critMult : 1.0));
-          const animDur = (wepSpec.animDur || 0.80) / Math.min(1.65, Math.sqrt(effectiveRate));
-          combatState.slashAnimDur = animDur;
-          combatState.slashAnimTimer = animDur;
-          combatState.pendingAttack = {
-            fired: false,
-            hitRatio: wepSpec.hitRatio ?? 0.42,
-            wepKey: wepSpec.key,
-            comboStep: combatState.comboStep,
-            isThirdCombo,
-            isCrit,
-            isOverdrive,
-            dmg,
-            target: targetEnemy,
-          };
+          const dmg = Math.max(10, Math.round(combatState.heroAtk * 0.72 * combatState.bentoAtkMult * rageMult * (isThirdCombo ? 1.35 : (isCrit ? critMult : 1.0))));
+
+          if (wepSpec.key === 'sword' && dist <= 2.35) {
+            const animDur = 0.48;
+            combatState.slashAnimDur = animDur;
+            combatState.slashAnimTimer = animDur;
+            combatState.pendingAttack = {
+              fired: false,
+              hitRatio: 0.35,
+              wepKey: 'sword',
+              comboStep: combatState.comboStep,
+              isThirdCombo,
+              isCrit,
+              isOverdrive,
+              dmg: dmg * 1.45,
+              target: targetEnemy,
+            };
+          } else {
+            // Instant Kingshot rapid white-gold arrow volley (2~3 fast arrows into the horde front!)
+            const launchOrigin = new THREE.Vector3(stageGroup.position.x + dirSign * 0.38, stageGroup.position.y + 0.65, 0.18);
+            const arrowCount = (isThirdCombo || isOverdrive) ? 3 : 2;
+            const shotIndices = [];
+            for (let j = 0; j < activeEnemies.length && shotIndices.length < arrowCount; j++) {
+              if (activeEnemies[j].dyingTimer < 0 && Math.hypot(activeEnemies[j].mesh.position.x - stageGroup.position.x, activeEnemies[j].mesh.position.y - stageGroup.position.y) <= kingshotFireRange + 1.2) {
+                shotIndices.push(activeEnemies[j]);
+              }
+            }
+            if (shotIndices.length === 0) shotIndices.push(targetEnemy);
+            for (let s = 0; s < arrowCount; s++) {
+              const tPick = shotIndices[s % shotIndices.length];
+              spawnRibbonSegment(launchOrigin, { x: tPick.mesh.position.x, y: tPick.mesh.position.y + 0.48, z: 0.16 }, 0xffffff, 0.08, 0.13, true);
+              spawnBowArrowProjectile(launchOrigin, tPick, dmg, isCrit && s === 0, 0.25, 'hero');
+            }
+            if (isCrit) {
+              spawnParticleBurst({ x: targetEnemy.mesh.position.x, y: targetEnemy.mesh.position.y + 0.45, z: 0.2 }, 0xbae6fd, 4, 0.85);
+            }
+          }
         }
       }
     } else {
-      const homeX = baseX + 0.95;
-      const homeY = baseY + 0.08;
-      if (combatState.heroReviveTimer <= 0) {
+      const homeX = baseX - 1.55;
+      const homeY = baseY + 1.05;
+      if (combatState.heroReviveTimer <= 0 && !manualMoving) {
         const dxHome = homeX - stageGroup.position.x;
         const dyHome = homeY - stageGroup.position.y;
         const dHome = Math.hypot(dxHome, dyHome);
-        if (dHome > 0.25) {
+        if (dHome > 0.28) {
           if (typeof setHeroAnimTimeScale === 'function') setHeroAnimTimeScale(1.0);
           if (typeof playAnimation === 'function') playAnimation('Walk');
-          const step = Math.min(dHome, 2.4 * dt);
+          const step = Math.min(dHome, 2.8 * dt);
           stageGroup.position.x += (dxHome / dHome) * step;
           stageGroup.position.y += (dyHome / dHome) * step;
           stageGroup.position.z = 0.0;
@@ -7614,12 +9273,23 @@ export function createWorldRPGDefenseSubsystem(ctx) {
         } else {
           if (typeof setHeroAnimTimeScale === 'function') setHeroAnimTimeScale(1.0);
           if (typeof playAnimation === 'function') playAnimation('Idle');
-          if (typeof setStageYawOverride === 'function') setStageYawOverride(0.95);
+          if (typeof setStageYawOverride === 'function') setStageYawOverride(-0.85);
         }
+      } else if (manualMoving && typeof playAnimation === 'function') {
+        playAnimation('Run');
       }
     }
 
     heroCombatShadow.position.set(stageGroup.position.x, stageGroup.position.y + 0.004, 0.0);
+    if (heroCrownGroup.visible) {
+      heroCrownGroup.position.set(stageGroup.position.x, stageGroup.position.y + 1.12 * (stageGroup.scale.y / 0.44), 0.16);
+      heroCrownGroup.scale.setScalar(stageGroup.scale.x * 1.15);
+    }
+    if (heroCapeGroup.visible) {
+      heroCapeGroup.position.set(stageGroup.position.x, stageGroup.position.y + 0.56 * (stageGroup.scale.y / 0.44), 0.04);
+      heroCapeGroup.rotation.y = stageGroup.rotation.y;
+      heroCapeGroup.scale.setScalar(stageGroup.scale.x * 1.05);
+    }
 
     // 4D-2. Dual-Hero Partner Sanctuary Star-Orb Guardian AI & [E] Synchro Tether
     if (partnerStageGroup && partnerStageGroup.visible) {
@@ -7993,7 +9663,7 @@ export function createWorldRPGDefenseSubsystem(ctx) {
             for (let j = activeEnemies.length - 1; j >= 0; j--) {
               if (activeEnemies[j].dyingTimer >= 0) continue;
               if (Math.hypot(activeEnemies[j].mesh.position.x - tx, activeEnemies[j].mesh.position.y - tyGround) <= (p.splashRadius || 1.75)) {
-                damageEnemy(j, p.dmg, false, p.slowSec || 3.2, 0, 0.25, p.armorPen || 0.25, sKey, p.extraFlags || null);
+                damageEnemy(j, p.dmg, false, p.slowSec || 3.2, p.stunSec || 0, 0.25, p.armorPen || 0.25, sKey, p.extraFlags || null);
               }
             }
           } else if (p.isExplosive) {
@@ -8013,13 +9683,253 @@ export function createWorldRPGDefenseSubsystem(ctx) {
           p.mesh.position.x += (dx / dist) * p.speed * dt;
           p.mesh.position.y += (dy / dist) * p.speed * dt;
           p.mesh.position.z = 0.14;
-          if (p.isFrostSplash || p.isCannon || p.isStar) {
+          if (p.isShuttle) {
+            p.mesh.lookAt(tx, ty, 0.14);
+          } else if (p.isFrostSplash || p.isCannon || p.isStar) {
             p.mesh.rotation.z += dt * 9.0;
             p.mesh.rotation.y += dt * 6.0;
           }
         }
       }
     }
+  }
+
+  function spawnSecretOfficeRosterShowcase() {
+    combatSessionSeq += 1;
+    combatState.mode = 'WAVE_DEFENSE';
+    combatState.isShowcaseMode = true;
+    enterDefenseArenaSetup(1);
+    clearAllEnemies();
+    combatState.spawnQueue = [];
+    combatState.enemiesToSpawn = 0;
+    const { xMin, yMin, width, height } = getDesktopWorldBounds();
+    // Spawn all 10 Secret Office Enemies in a clear 2x5 showcase formation across the desktop
+    SECRET_OFFICE_ENEMY_ROSTER.forEach((officeSpec, idx) => {
+      const row = Math.floor(idx / 5);
+      const col = idx % 5;
+      const nx = 0.21 + col * 0.148;
+      const ny = row === 0 ? 0.64 : 0.31;
+      spawnDesktopStageEnemy(1, 0, true, officeSpec.roleKey, officeSpec.id);
+      const spawned = activeEnemies[activeEnemies.length - 1];
+      if (spawned && spawned.mesh) {
+        spawned.mesh.position.set(xMin + width * nx, yMin + height * ny, 0.05);
+        spawned.mesh.rotation.y = 0;
+        if (spawned.modelHolder) {
+          spawned.modelHolder.rotation.y = 0.16;
+        }
+        spawned.mesh.scale.setScalar(isBoss ? 0.74 : 0.62);
+        spawned.speed = 0.0;
+        spawned.hp = 999999;
+        spawned.maxHp = 999999;
+        spawned.waypointIdx = Math.min(MAZE_CORRIDOR_WAYPOINTS.length - 1, Math.floor(idx / 2));
+      }
+    });
+    showDefenseStoryBanner(
+      '🏢 사무실 몰래 디펜스 - ENEMY ROSTER',
+      '퇴근을 방해하는 10인의 적들 (01 산더미 서류 ~ 10 월요병 슬라임)',
+      '3D Soft-Vinyl SSS + Satin Metal + Crystal 관절 모델 & 바탕화면 아이콘·폴더·문서 방어막 미로',
+      '#38bdf8',
+      6500
+    );
+    updateTacticalHudVisibility(true);
+    return activeEnemies.length;
+  }
+
+  const towerShowcaseGroup = new THREE.Group();
+  towerShowcaseGroup.name = 'OfficeTowerEvolutionShowcase4x5';
+  towerShowcaseGroup.visible = false;
+  worldRoot.add(towerShowcaseGroup);
+
+  function spawnOfficeTowerEvolutionShowcase() {
+    combatSessionSeq += 1;
+    ensureDefenseDomOverlays();
+    hideBuildPadPopover();
+    hideDefenseDefeatReport();
+    combatState.mode = 'WAVE_DEFENSE';
+    combatState.isShowcaseMode = true;
+    applyDefenseCameraMode(true);
+    clearAllEnemies();
+    combatState.spawnQueue = [];
+    combatState.enemiesToSpawn = 0;
+    combatState.showcaseTowers = [];
+    desktopIconMazeGroup.visible = false;
+    padTowersGroup.visible = false;
+    defenseTowerGroup.visible = false;
+    stageGroup.visible = false;
+    heroCombatShadow.visible = false;
+    if (partnerStageGroup) partnerStageGroup.visible = false;
+    partnerCombatShadow.visible = false;
+    if (synchroBeamMesh) synchroBeamMesh.visible = false;
+    if (hemiLight) hemiLight.intensity = 1.28;
+    if (keyLight) keyLight.intensity = 1.65;
+    if (fillLight) fillLight.intensity = 0.88;
+
+    if (typeof document !== 'undefined') {
+      const coachEl = document.getElementById('def-live-coach-toast');
+      if (coachEl) coachEl.classList.remove('visible');
+    }
+    updateTacticalHudVisibility(false);
+
+    disposeObjectTreeChildren(towerShowcaseGroup);
+    towerShowcaseGroup.visible = true;
+
+    const { xMin, yMin, width, height } = getDesktopWorldBounds();
+    const matHelpers = { makeSoftVinylMat, makeDefenseSatinMetalMat, makeDefenseCrystalMat, makeAdditiveHaloMat };
+    let builtCount = 0;
+
+    // Column Header Badges (LV.1 ~ LV.5)
+    const colTitles = ['LV.1 기초형', 'LV.2 강화형', 'LV.3 숙련형', 'LV.4 정예형', 'LV.5 최종형 MAX'];
+    colTitles.forEach((cTitle, ci) => {
+      const cx = xMin + width * (0.24 + ci * 0.16);
+      const cy = yMin + height * 0.87;
+      const { tex, width: tw, height: th } = getCachedFloatTextTexture(cTitle, ci >= 4 ? '#facc15' : '#38bdf8');
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false }));
+      const wh = 0.42;
+      sp.scale.set(wh * (tw / th), wh, 1);
+      sp.position.set(cx, cy, 0.35);
+      sp.renderOrder = 30;
+      towerShowcaseGroup.add(sp);
+    });
+
+    OFFICE_TOWER_KEYS.forEach((tk, rowIdx) => {
+      const spec = TOWER_DEFS[tk];
+      const wy = yMin + height * (0.74 - rowIdx * 0.205);
+
+      // Left Row Title Plaque
+      const rowLabel = `${spec.icon} ${spec.name}`;
+      const rTex = getCachedFloatTextTexture(rowLabel, spec.accentCss || '#f8fafc');
+      const rSp = new THREE.Sprite(new THREE.SpriteMaterial({ map: rTex.tex, transparent: true, depthTest: false, depthWrite: false }));
+      const rH = 0.44;
+      rSp.scale.set(rH * (rTex.width / rTex.height), rH, 1);
+      rSp.position.set(xMin + width * 0.10, wy + 0.18, 0.35);
+      rSp.renderOrder = 30;
+      towerShowcaseGroup.add(rSp);
+
+      for (let lv = 1; lv <= 5; lv++) {
+        const nx = 0.24 + (lv - 1) * 0.16;
+        const wx = xMin + width * nx;
+        const built = buildOfficeTower3D(THREE, matHelpers, tk, lv);
+        built.root.position.set(wx, wy, 0.12);
+        built.root.rotation.x = 0.22;
+        built.root.scale.setScalar(1.38);
+        towerShowcaseGroup.add(built.root);
+        combatState.showcaseTowers.push({ animParts: built.animParts, recoil: lv === 5 ? 0.2 : 0 });
+        builtCount += 1;
+
+        const stSpec = getTowerStageSpec(tk, lv);
+        const lblText = `${stSpec.name}`;
+        const { tex, width: tw, height: th } = getCachedFloatTextTexture(lblText, lv >= 5 ? '#facc15' : '#e2e8f0');
+        const spMat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false });
+        const sp = new THREE.Sprite(spMat);
+        const worldH = 0.32;
+        sp.scale.set(worldH * (tw / th), worldH, 1);
+        sp.position.set(wx, wy - 0.50, 0.35);
+        sp.renderOrder = 30;
+        towerShowcaseGroup.add(sp);
+      }
+    });
+
+    showDefenseStoryBanner(
+      '🏢 사무실 몰래 디펜스 · 타워 5단계 진화 3D 도감',
+      '4종 오피스 타워 × LV.1 기초형 ~ LV.5 최종형 (20종 3D 모델)',
+      '에스프레소 타워 · 칼퇴 알람탑 · 사직서 박격포 · 칼퇴 셔틀버스 발사대',
+      '#fde047',
+      7500
+    );
+    return builtCount;
+  }
+
+  function setDefensePetLevel(newLevel) {
+    const lv = Math.max(1, parseInt(newLevel, 10) || 1);
+    rpgState.petLevel = lv;
+    if (rpgState.typingStats) rpgState.typingStats.level = lv;
+    getMaxTowerSlots();
+    syncStatsFromRpgState();
+    syncBuildPadsToRpgState();
+    prevHudSnap = null;
+    updateTacticalHudVisibility(combatState.mode === 'SKIRMISH' || combatState.mode === 'WAVE_DEFENSE');
+    return { petLevel: rpgState.petLevel, maxTowerSlots: getMaxTowerSlots(), activeTowerCount: getActiveTowerCount() };
+  }
+
+  function getDefenseVerificationState() {
+    const enemiesInfo = activeEnemies.map((e) => ({
+      officeId: e.officeSpec ? e.officeSpec.id : null,
+      name: e.name || e.typeName,
+      isBoss: Boolean(e.isBoss),
+      isMinion: Boolean(!e.isBoss),
+      x: e.mesh ? Number(e.mesh.position.x.toFixed(3)) : null,
+      y: e.mesh ? Number(e.mesh.position.y.toFixed(3)) : null,
+      waypointIdx: e.waypointIdx,
+      finite: Boolean(e.mesh && Number.isFinite(e.mesh.position.x) && Number.isFinite(e.mesh.position.y)),
+    }));
+    const iconsInfo = desktopIconBarricades.map((b) => ({
+      id: b.id,
+      label: b.label,
+      kind: b.kind,
+      nx: b.nx,
+      ny: b.ny,
+      radius: b.radius || 0.40,
+      hp: b.hp,
+      maxHp: b.maxHp,
+      destroyed: Boolean(b.destroyed),
+    }));
+    const padsInfo = buildPads.map((p) => ({
+      id: p.id,
+      type: p.type,
+      level: p.level,
+      isLocked: Boolean(p.isLocked),
+      towerScale: p.turretRoot ? Number(p.turretRoot.scale.x.toFixed(2)) : 0,
+      evolvePity: Number((p.evolvePity || 0).toFixed(2)),
+      stageName: p.type ? getTowerStageSpec(p.type, p.level).name : null,
+    }));
+    const nanCount = enemiesInfo.filter((info) => !info.finite).length;
+    const synState = computeActiveOfficeSynergy();
+    const waveBossSpec = pickWaveBossOfficeSpec(combatState.wave || 1);
+    return {
+      mode: combatState.mode,
+      isShowcaseMode: Boolean(combatState.isShowcaseMode),
+      wave: combatState.wave,
+      waveBossId: waveBossSpec ? waveBossSpec.id : null,
+      waveBossNameKr: waveBossSpec ? waveBossSpec.nameKr : null,
+      synergyCount: synState.count,
+      synergyLabel: synState.label,
+      smiteComboCount: combatState.smiteComboCount || 0,
+      petLevel: Math.max(1, Number(rpgState.petLevel || 1)),
+      maxTowerSlots: getMaxTowerSlots(),
+      activeTowerCount: getActiveTowerCount(),
+      gold: rpgState.gold || 0,
+      activeEnemyCount: activeEnemies.length,
+      nanEnemyCount: nanCount,
+      spawnQueueRemaining: (combatState.spawnQueue || []).length,
+      spawnQueueBossIndex: (combatState.spawnQueue || []).findIndex((q) => Boolean(q.isBoss)),
+      desktopIconBarricadesCount: desktopIconBarricades.length,
+      iconRadius: desktopIconBarricades[0]?.radius || 0,
+      wallLinksCount: desktopWallLinks.length,
+      desktopIcons: iconsInfo,
+      dynamicWaypointsCount: dynamicCorridorWaypoints.length,
+      dynamicWaypoints: dynamicCorridorWaypoints,
+      towerPads: rpgState.towerPads || {},
+      padsDetail: padsInfo,
+      showcaseModelsCount: towerShowcaseGroup.visible ? towerShowcaseGroup.children.length : 0,
+      enemies: enemiesInfo,
+    };
+  }
+
+  if (typeof window !== 'undefined') {
+    window.summonRandomTowerAtPad = summonRandomTowerAtPad;
+    window.summonRandomTowerAtWorld = summonRandomTowerAtWorld;
+    window.summonRandomTowerAuto = summonRandomTowerAuto;
+    window.autoMergeBestMatchingTowers = autoMergeBestMatchingTowers;
+    window.applyPadTowerAction = applyPadTowerAction;
+    window.setDefensePetLevel = setDefensePetLevel;
+    window.deployExtraFolderBarricade = deployExtraFolderBarricade;
+    window.randomizeRealDesktopIconsLayout = randomizeRealDesktopIconsLayout;
+    window.damageDesktopIconBarricade = damageDesktopIconBarricade;
+    window.openBuildPadPopover = openBuildPadPopover;
+    window.spawnSecretOfficeRosterShowcase = spawnSecretOfficeRosterShowcase;
+    window.spawnOfficeTowerEvolutionShowcase = spawnOfficeTowerEvolutionShowcase;
+    window.spawnDesktopStageEnemy = spawnDesktopStageEnemy;
+    window.getDefenseVerificationState = getDefenseVerificationState;
   }
 
   return {
@@ -8041,6 +9951,12 @@ export function createWorldRPGDefenseSubsystem(ctx) {
     getDesktopBuildPads,
     openBuildPadPopover,
     applyPadTowerAction,
+    summonRandomTowerAuto,
+    autoMergeBestMatchingTowers,
+    deployExtraFolderBarricade,
+    spawnSecretOfficeRosterShowcase,
+    spawnOfficeTowerEvolutionShowcase,
+    setDefensePetLevel,
     buildDefeatDiagnosis,
     openDefenseDefeatReport,
     hideDefenseDefeatReport,

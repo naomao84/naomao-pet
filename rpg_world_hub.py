@@ -100,63 +100,62 @@ BENTO_RECIPES = {
 
 TURRET_SPECS = {
     "barricade": {
-        "name": "🧱 성소 성벽 요새",
+        "name": "🧱 왕국 성벽 요새",
         "base_gold": 80,
         "ore_common": 3,
         "ore_rare": 0,
         "wood": 2,
         "core": 0,
-        "desc": "성소 최대 HP +260/Lv 증가 및 적 공격 피해 8%/Lv 경감 (최대 40%)",
+        "desc": "왕국 본성 최대 HP +260/Lv 증가 및 적 공격 피해 8%/Lv 경감 (최대 40%)",
     },
     "ballista": {
-        "name": "🏹 연발 발리스타",
-        "base_gold": 80,
+        "name": "🏹 왕국 석궁 발리스타",
+        "base_gold": 20,
         "ore_common": 3,
         "ore_rare": 1,
         "wood": 2,
         "core": 0,
-        "desc": "초고속 연발 물리 화살 (Lv.3 더블볼트 / Lv.5 치명타+표식 +15%)",
-    },
-    "cannon": {
-        "name": "💣 공성 박격포",
-        "base_gold": 130,
-        "ore_common": 4,
-        "ore_rare": 1,
-        "wood": 1,
-        "core": 0,
-        "desc": "광역 포격(방패병 피해 1.65배!) — Lv.4 기절 / Lv.5 3연발 클러스터",
+        "desc": "LV.1 목재 석궁→LV.5 황금 왕실 발리스타! 빠른 연사 볼트 사격",
     },
     "frost": {
-        "name": "❄️ 프로스트 타워",
-        "base_gold": 110,
+        "name": "❄️ 빙결 룬 감시탑",
+        "base_gold": 25,
         "ore_common": 2,
         "ore_rare": 2,
         "wood": 0,
         "core": 1,
-        "desc": "빙결 감속 38~58% + 취약(+12~28%) + Lv.3 주술사 치유 억제(-45~65%)",
+        "desc": "LV.1 서리 석탑→LV.5 절대영도 탑! 광역 냉기 감속 및 치유 차단",
+    },
+    "cannon": {
+        "name": "💣 왕실 화염 포격탑",
+        "base_gold": 30,
+        "ore_common": 4,
+        "ore_rare": 1,
+        "wood": 1,
+        "core": 0,
+        "desc": "LV.1 수성 대포→LV.5 황금 공성 박격포! 광역 폭발 및 방패 파쇄",
     },
     "arc": {
-        "name": "⚡ 테슬라 코일",
-        "base_gold": 160,
+        "name": "⚡ 천둥 마도 아크탑",
+        "base_gold": 35,
         "ore_common": 2,
         "ore_rare": 3,
         "wood": 0,
         "core": 2,
-        "desc": "3~7연쇄 번개(마도사·주술사 +35% 피해) — Lv.4 빙결 적 추가피해",
-    },
-    "sniper": {
-        "name": "🔮 아케인 저격탑",
-        "base_gold": 180,
-        "ore_common": 2,
-        "ore_rare": 3,
-        "wood": 1,
-        "core": 1,
-        "desc": "초장거리(11.5~17m) 방어 85~100% 관통 — 보스·원거리 마도사 암살",
+        "desc": "LV.1 번개 첨탑→LV.5 왕국 천둥 첨탑! 연쇄 번개 관통 타격",
     },
 }
 
-PLACEABLE_TOWER_TYPES: tuple[str, ...] = ("ballista", "cannon", "frost", "arc", "sniper")
-PAD_IDS: tuple[str, ...] = ("pad_0", "pad_1", "pad_2", "pad_3", "pad_4")
+PLACEABLE_TOWER_TYPES: tuple[str, ...] = ("ballista", "frost", "cannon", "arc")
+PAD_IDS: tuple[str, ...] = ("pad_0", "pad_1", "pad_2", "pad_3", "pad_4", "pad_5", "pad_6", "pad_7")
+
+_TOWER_KEY_ALIAS = {
+    "espresso": "ballista",
+    "alarm": "frost",
+    "mortar": "cannon",
+    "shuttle": "arc",
+    "sniper": "arc",
+}
 
 TYPING_RANK_TITLES: list[tuple[int, str]] = [
     (1, "⌨️ 수습 타자견습"),
@@ -199,6 +198,19 @@ def calc_typing_level_progress(total_keystrokes: int) -> tuple[int, int, int, st
         lv += 1
     req = typing_delta_for_level(lv)
     return lv, rem, req, get_typing_rank_title(lv)
+
+
+def calc_combat_level_from_xp(combat_xp: int) -> int:
+    """Computes character level earned from defense/solo combat XP."""
+    rem = max(0, int(combat_xp))
+    lv = 1
+    while lv < 99:
+        req = int(round(90.0 * (lv ** 1.35)))
+        if rem < req:
+            break
+        rem -= req
+        lv += 1
+    return lv
 
 CONSUMABLE_SPECS = {
     "hp_potion": {
@@ -353,10 +365,9 @@ class RPGWorldState:
         self.turrets: dict[str, int] = {
             "barricade": 1,
             "ballista": 1,
-            "cannon": 0,
             "frost": 0,
+            "cannon": 0,
             "arc": 0,
-            "sniper": 0,
         }
         self.tower_pads: dict[str, Optional[dict]] = {
             "pad_0": {"type": "ballista", "level": 1},
@@ -413,6 +424,10 @@ class RPGWorldState:
     @property
     def level(self) -> int:
         return self.pet_level
+
+    @property
+    def max_tower_slots(self) -> int:
+        return max(8, min(18, 7 + int(self.pet_level)))
 
     @property
     def max_cleared_wave(self) -> int:
@@ -531,9 +546,11 @@ class RPGWorldState:
         self.typing_stats["today_keystrokes"] = today_k
         self.pet_xp = total_k
 
-        new_lv, _, _, rank_title = calc_typing_level_progress(total_k)
-        self.pet_level = new_lv
-        leveled_up = new_lv > prev_lv
+        new_lv, _, _, _ = calc_typing_level_progress(total_k)
+        combat_lv = calc_combat_level_from_xp(max(0, int(self.typing_stats.get("legacy_combat_xp", 0))))
+        self.pet_level = max(int(prev_lv), new_lv, combat_lv)
+        rank_title = get_typing_rank_title(self.pet_level)
+        leveled_up = self.pet_level > prev_lv
 
         claimed = list(self.typing_stats.get("daily_milestones_claimed", []))
         milestones: list[str] = []
@@ -560,7 +577,7 @@ class RPGWorldState:
         self.typing_stats["daily_milestones_claimed"] = claimed
         return {
             "leveled_up": leveled_up,
-            "new_level": new_lv,
+            "new_level": self.pet_level,
             "rank_title": rank_title,
             "milestones": milestones,
         }
@@ -571,10 +588,16 @@ class RPGWorldState:
         return min(0.25, (avg_tool - 1.0) * 0.06)
 
     def add_pet_xp(self, amount: int) -> bool:
-        """Casual combat/solo XP accrues into legacy_combat_xp; pet_level advances strictly via typing."""
+        """Accumulates combat/defense XP and advances pet_level (`max(typing_lv, combat_lv)`)."""
         gain = max(0, int(amount))
-        self.typing_stats["legacy_combat_xp"] = int(self.typing_stats.get("legacy_combat_xp", 0)) + gain
-        return False
+        prev_lv = int(self.pet_level)
+        new_combat_xp = int(self.typing_stats.get("legacy_combat_xp", 0)) + gain
+        self.typing_stats["legacy_combat_xp"] = new_combat_xp
+        total_k = max(0, int(self.typing_stats.get("total_keystrokes", 0)))
+        typing_lv, _, _, _ = calc_typing_level_progress(total_k)
+        combat_lv = calc_combat_level_from_xp(new_combat_xp)
+        self.pet_level = max(prev_lv, typing_lv, combat_lv)
+        return self.pet_level > prev_lv
 
     def add_xp(self, amount: int) -> bool:
         return self.add_pet_xp(amount)
@@ -822,7 +845,7 @@ class RPGWorldState:
         or_cost = int(spec["ore_rare"]) * mult
         w_cost = int(spec["wood"]) * mult
         core_cost = int(spec["core"]) * mult
-        leg_cost = 1 if mult == 5 and turret_key in {"arc", "sniper", "cannon"} else 0
+        leg_cost = 1 if mult == 5 and turret_key in {"arc", "cannon"} else 0
 
         if self.gold < g_cost:
             return False, f"골드 부족! (필요: {g_cost}G / 보유: {self.gold}G)"
@@ -835,7 +858,16 @@ class RPGWorldState:
         if self.inventory.get("invader_core", 0) < core_cost:
             return False, f"침입자 코어 부족! (필요: {core_cost}개) ➔ 간헐적 침입 수호/디펜스로 코어를 획득하세요!"
         if leg_cost > 0 and self.inventory.get("ore_legendary", 0) < leg_cost:
-            return False, f"전설 광석(🌟) 부족! (Lv.5 궁극 증축에는 전설 광석 {leg_cost}개가 필요합니다!)"
+            return False, f"전설 광석(🌟) 부족! (LV.5 최종 진화에는 전설 광석 {leg_cost}개가 필요합니다!)"
+
+        if turret_key in PLACEABLE_TOWER_TYPES:
+            matching_pads = [
+                pid for pid, rec in self.tower_pads.items()
+                if isinstance(rec, dict) and _TOWER_KEY_ALIAS.get(str(rec.get("type")), rec.get("type")) == turret_key
+            ]
+            active_slots = sum(1 for rec in self.tower_pads.values() if isinstance(rec, dict) and rec.get("type"))
+            if not matching_pads and active_slots >= self.max_tower_slots:
+                return False, f"🔒 캐릭터 Lv.{self.pet_level} 타워 한도 ({active_slots}/{self.max_tower_slots}기)! 레벨업 후 추가 배치할 수 있습니다!"
 
         self.gold -= g_cost
         self.inventory["ore_common"] -= oc_cost
@@ -848,8 +880,8 @@ class RPGWorldState:
         self.turrets[turret_key] = new_lv
         if turret_key in PLACEABLE_TOWER_TYPES:
             matching_pads = [
-                pid for pid in PAD_IDS
-                if isinstance(self.tower_pads.get(pid), dict) and self.tower_pads[pid].get("type") == turret_key
+                pid for pid, rec in self.tower_pads.items()
+                if isinstance(rec, dict) and _TOWER_KEY_ALIAS.get(str(rec.get("type")), rec.get("type")) == turret_key
             ]
             if matching_pads:
                 lowest_pid = min(matching_pads, key=lambda pid: int(self.tower_pads[pid].get("level", 1)))
@@ -861,7 +893,7 @@ class RPGWorldState:
                         break
         self.add_pet_xp(40)
         self.save()
-        return True, f"🏰 [{spec['name']}] Lv.{new_lv} 건설/증축 완료! 웨이브 디펜스 전장에 배치됩니다!"
+        return True, f"🏰 [{spec['name']}] LV.{new_lv} 진화 완료! 디펜스 전장에 반영됩니다!"
 
     def apply_pad_action(
         self,
@@ -870,26 +902,40 @@ class RPGWorldState:
         tower_type: str,
         new_level: int,
         gold_delta: int,
+        partner_pad_id: str = "",
     ) -> bool:
-        """Applies an in-combat 3D pad build/upgrade/sell action cleanly into persistent save state.
-        Preserves permanent workshop turret research levels even when a battlefield pad is sold (#9)."""
-        if pad_id not in PAD_IDS:
-            return False
+        """Applies an in-combat 3D pad or free-placement tower summon/evolution/reroll/sell action into persistent save state."""
         self.gold = max(0, self.gold + int(gold_delta))
         act = str(action or "").lower()
+        if act == "folder_wall":
+            self.add_pet_xp(15)
+            self.save()
+            return True
+        if partner_pad_id and partner_pad_id in self.tower_pads:
+            if partner_pad_id in PAD_IDS:
+                self.tower_pads[partner_pad_id] = None
+            else:
+                self.tower_pads.pop(partner_pad_id, None)
+        if act in {"merge_fail", "upgrade_fail"}:
+            self.save()
+            return True
+        norm_type = _TOWER_KEY_ALIAS.get(str(tower_type), str(tower_type))
         if act == "sell":
-            self.tower_pads[pad_id] = None
-        elif str(tower_type) in PLACEABLE_TOWER_TYPES:
+            if pad_id in PAD_IDS:
+                self.tower_pads[pad_id] = None
+            else:
+                self.tower_pads.pop(pad_id, None)
+        elif norm_type in PLACEABLE_TOWER_TYPES:
             lv = max(1, min(5, int(new_level)))
-            self.tower_pads[pad_id] = {"type": str(tower_type), "level": lv}
+            self.tower_pads[pad_id] = {"type": norm_type, "level": lv}
         else:
+            self.save()
             return False
 
         for t_key in PLACEABLE_TOWER_TYPES:
             max_lv = 0
-            for pid in PAD_IDS:
-                rec = self.tower_pads.get(pid)
-                if isinstance(rec, dict) and rec.get("type") == t_key:
+            for pid, rec in list(self.tower_pads.items()):
+                if isinstance(rec, dict) and _TOWER_KEY_ALIAS.get(str(rec.get("type")), rec.get("type")) == t_key:
                     max_lv = max(max_lv, int(rec.get("level", 1)))
             self.turrets[t_key] = max(int(self.turrets.get(t_key, 0)), max_lv)
 
@@ -1072,16 +1118,16 @@ class RPGWorldState:
         advices: list[str] = []
         if self.weapon_enhance < rec_enh:
             advices.append(f"[채굴 ➔ 대장간] 무기 강화 부족 (현재 +{self.weapon_enhance}강, 권장 +{rec_enh}강)")
-        if w >= 2 and "cannon" not in placed_types and "sniper" not in placed_types:
-            advices.append("[방패병 카운터] 빈 패드에 💣 공성 박격포(방패 1.65배) 또는 🔮 저격탑 배치를 권장합니다")
+        if w >= 2 and "cannon" not in placed_types and "arc" not in placed_types:
+            advices.append("[방패병 카운터] 💣 왕실 화염 포격탑(방패 1.65배) 또는 ⚡ 천둥 마도 아크탑 진화를 권장합니다")
         if w >= 4 and "frost" not in placed_types:
-            advices.append("[주술사·돌격병 감속] ❄️ 프로스트 타워로 이속 감속 및 치유 억제를 확보하세요")
-        if w >= 5 and ("sniper" not in placed_types and "arc" not in placed_types):
-            advices.append("[후방 마도사·보스] 🔮 아케인 저격탑 또는 ⚡ 테슬라 코일이 유리합니다")
+            advices.append("[주술사·돌격병 감속] ❄️ 빙결 룬 감시탑으로 이속 감속 및 치유 차단을 확보하세요")
+        if w >= 5 and ("arc" not in placed_types and "ballista" not in placed_types):
+            advices.append("[고화력 진화] 🏹 왕국 석궁 발리스타(LV.5) 또는 ⚡ 천둥 마도 아크탑이 유리합니다")
         if sum(self.bentos.values()) < 1:
             advices.append("[농사+낚시 ➔ 요리] 전투 도시락을 요리해 두면 위기 시 자동 회복+공격력 버프가 발동됩니다")
         if self.pet_level < rec_typing_lv:
-            advices.append(f"[키보드 타이핑] 타건 Lv.{self.pet_level} (권장 Lv.{rec_typing_lv}, 다음까지 {rem_keys:,}타 — 영웅·트리 ATK +8%↑)")
+            advices.append(f"[캐릭터 성장] 현재 Lv.{self.pet_level} (최대 타워 {self.max_tower_slots}기 / 권장 Lv.{rec_typing_lv} — 전투·타이핑으로 확장!)")
 
         if not advices:
             summary = f"✅ [Wave {w} 듀얼 출격 준비 완료] 총 전투력 {player_cp} (권장 {rec_cp}) | 뽕뽕이+트리+포탑 {len(placed_types)}종"
@@ -1109,6 +1155,7 @@ class RPGWorldState:
             "basecampVisible": self.basecamp_visible,
             "petLevel": self.pet_level,
             "petXP": self.pet_xp,
+            "maxTowerSlots": self.max_tower_slots,
             "gold": self.gold,
             "equippedWeapon": self.equipped_weapon,
             "unlockedWeapons": list(self.unlocked_weapons),
@@ -1231,28 +1278,32 @@ class RPGWorldState:
                 self.gold += 250  # One-time v2 migration transition bonus
 
             total_k = max(0, int(self.typing_stats.get("total_keystrokes", 0)))
+            combat_xp = max(0, int(self.typing_stats.get("legacy_combat_xp", 0)))
             self.pet_xp = total_k
-            self.pet_level, _, _, _ = calc_typing_level_progress(total_k)
+            typing_lv, _, _, _ = calc_typing_level_progress(total_k)
+            combat_lv = calc_combat_level_from_xp(combat_xp)
+            self.pet_level = max(typing_lv, combat_lv)
 
-            # Load / auto-populate 5 tower pads
+            # Load / normalize 4 office tower pads & cap by character max_tower_slots
             raw_pads = data.get("tower_pads")
             if isinstance(raw_pads, dict) and raw_ver >= 2:
-                for pid in PAD_IDS:
-                    val = raw_pads.get(pid)
-                    if isinstance(val, dict) and val.get("type") in PLACEABLE_TOWER_TYPES:
-                        self.tower_pads[pid] = {
-                            "type": str(val["type"]),
-                            "level": max(1, min(5, int(val.get("level", 1)))),
-                        }
-                    else:
-                        self.tower_pads[pid] = None
+                self.tower_pads = {pid: None for pid in PAD_IDS}
+                active_kept = 0
+                for pid, val in raw_pads.items():
+                    if isinstance(val, dict):
+                        norm_t = _TOWER_KEY_ALIAS.get(str(val.get("type")), str(val.get("type")))
+                        if norm_t in PLACEABLE_TOWER_TYPES and active_kept < self.max_tower_slots:
+                            self.tower_pads[pid] = {
+                                "type": norm_t,
+                                "level": max(1, min(5, int(val.get("level", 1)))),
+                            }
+                            active_kept += 1
             else:
-                # Auto-populate from v1 non-zero turrets cleanly
                 self.tower_pads = {pid: None for pid in PAD_IDS}
                 slot_idx = 0
                 for t_key in PLACEABLE_TOWER_TYPES:
                     lv = max(0, min(5, int(self.turrets.get(t_key, 0))))
-                    if lv > 0 and slot_idx < len(PAD_IDS):
+                    if lv > 0 and slot_idx < min(len(PAD_IDS), self.max_tower_slots):
                         self.tower_pads[PAD_IDS[slot_idx]] = {"type": t_key, "level": lv}
                         slot_idx += 1
                 if slot_idx == 0:
@@ -1301,11 +1352,10 @@ class RPGWorldHubDrawer(QWidget):
     }
     _SHORT_TURRETS = {
         "barricade": "🧱 성소 성벽요새",
-        "ballista": "🏹 연발 발리스타",
-        "cannon": "💣 공성 박격포",
-        "frost": "❄️ 프로스트 타워",
-        "arc": "⚡ 테슬라 코일",
-        "sniper": "🔮 아케인 저격탑",
+        "ballista": "☕ 에스프레소 타워",
+        "frost": "⏰ 칼퇴 알람탑",
+        "cannon": "📩 사직서 박격포",
+        "arc": "🚌 칼퇴 셔틀버스",
     }
 
     _SCROLL_CSS = """
@@ -1357,8 +1407,7 @@ class RPGWorldHubDrawer(QWidget):
 
         self._refresh_timer = QTimer(self)
         self._refresh_timer.setInterval(2000)
-        self._refresh_timer.timeout.connect(self.refresh_labels)
-        self._refresh_timer.start()
+        self._refresh_timer.timeout.connect(self._on_refresh_timer)
 
     def _build_ui(self) -> None:
         root_layout = QVBoxLayout(self)
@@ -1710,7 +1759,7 @@ class RPGWorldHubDrawer(QWidget):
             bento_grid.addWidget(btn_b, idx // 2, idx % 2)
         lay.addLayout(bento_grid)
 
-        lay.addWidget(self._section_header("3. 성소 방어 포탑 연구 & 전장 패드 증축", "성벽 요새 + 5대 상성 방어타워 (전장 5패드와 실시간 연동)", "#38BDF8"))
+        lay.addWidget(self._section_header("3. 성소 방어 포탑 연구 & 5단계 진화", "성벽 요새 + 4종 오피스 타워 (캐릭터 Lv.1=1기 → 레벨업 시 배치수량 증가)", "#38BDF8"))
 
         self._turret_btns: dict[str, QPushButton] = {}
         tur_grid = QGridLayout()
@@ -2120,6 +2169,20 @@ class RPGWorldHubDrawer(QWidget):
         self.show()
         self.raise_()
         self.activateWindow()
+
+    def _on_refresh_timer(self) -> None:
+        if self.isVisible():
+            self.refresh_labels()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self.refresh_labels()
+        if not self._refresh_timer.isActive():
+            self._refresh_timer.start()
+
+    def hideEvent(self, event) -> None:
+        self._refresh_timer.stop()
+        super().hideEvent(event)
 
     def paintEvent(self, _event) -> None:
         p = QPainter(self)

@@ -137,9 +137,6 @@
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    if ('environmentIntensity' in scene) {
-      scene.environmentIntensity = 0.26;
-    }
 
     // Telephoto studio FOV (27 deg) with ample padding to prevent any clipping in all dynamic poses
     const camera = new THREE.PerspectiveCamera(
@@ -151,7 +148,7 @@
     camera.position.set(0, 1.15, 6.65);
     camera.lookAt(0, 1.08, 0);
 
-    const hemiLight = new THREE.HemisphereLight(0xfffcf8, 0xd8dee9, 1.35);
+    const hemiLight = new THREE.HemisphereLight(0xfffcf8, 0xd8dee9, 1.48);
     hemiLight.position.set(0, 6, 0);
     scene.add(hemiLight);
 
@@ -294,8 +291,8 @@
     function createStarburstGeometry() {
       const shape = new THREE.Shape();
       const spikes = 4;
-      const outerR = 0.068;
-      const innerR = 0.018;
+      const outerR = 0.078;
+      const innerR = 0.024;
       for (let i = 0; i < spikes * 2; i++) {
         const r = i % 2 === 0 ? outerR : innerR;
         const a = (i / (spikes * 2)) * Math.PI * 2;
@@ -317,10 +314,10 @@
     }
 
     const sparkleGeo = createStarburstGeometry();
-    const sparklePalette = [0xff5964, 0xff9f1c, 0xffe74c, 0x4cd964, 0x38bdf8, 0xc084fc, 0xff7eb6];
+    const sparklePalette = [0xffbe0b, 0xfb5607, 0xff4d8d, 0x2ec4b6, 0x3a86ff, 0x8338ec, 0x38d9a9];
     const sparkles = [];
     const sparklePool = [];
-    const SPARKLE_POOL_SIZE = 36;
+    const SPARKLE_POOL_SIZE = 48;
     function _allocSparkleSlot() {
       const mat = new THREE.MeshBasicMaterial({
         color: 0xffffff,
@@ -335,11 +332,46 @@
       return mesh;
     }
 
+    let locoVxPx = 0;
+    let locoVyPx = 0;
+    let locoSpeedPx = 0;
+    let locoTimeScale = 1.0;
+    let smoothScrollVx = 0;
+    let smoothScrollVy = 0;
+    let smoothScrollVz = 0;
+    let trailDistAccum = 0;
+
+    function getGroundDesktopScrollVel() {
+      const halfTan = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
+      const worldH = Math.max(0.5, 2.0 * camera.position.z * halfTan);
+      const pxPerMeter = Math.max(80, window.innerHeight / worldH);
+      if (locoSpeedPx > 3.5) {
+        return {
+          vx: -locoVxPx / pxPerMeter,
+          vy: locoVyPx / pxPerMeter,
+          vz: -(locoVyPx / pxPerMeter) * 0.18
+        };
+      }
+      if (currentActionName === 'Walk' || currentActionName === 'Run') {
+        const scrollMag = currentActionName === 'Run' ? 0.85 : 0.44;
+        const yaw = stageGroup ? stageGroup.rotation.y : 0;
+        return {
+          vx: -Math.sin(yaw) * scrollMag,
+          vy: 0,
+          vz: -Math.cos(yaw) * scrollMag * 0.25
+        };
+      }
+      return { vx: 0, vy: 0, vz: 0 };
+    }
+
     function spawnSparkles(count = 12, originY = 1.35) {
       const sc = Math.max(0.10, stageGroup ? stageGroup.scale.x : 0.10);
       const ox = stageGroup ? stageGroup.position.x : 0;
       const oy = stageGroup ? stageGroup.position.y : 0;
-      const scaleMult = Math.max(0.16, Math.min(0.75, sc * 1.15));
+      // Keep starburst geometry tasteful and crisp (10-16px) without overpowering the character
+      const starVisScale = Math.max(0.62, Math.min(1.02, 0.44 + Math.sqrt(sc) * 0.50));
+      const orbitMult = Math.max(0.28, Math.min(0.95, sc * 1.45));
+      const velMult = Math.max(0.35, orbitMult);
       for (let i = 0; i < count; i++) {
         let mesh = sparklePool.pop();
         if (!mesh) {
@@ -350,29 +382,29 @@
             mesh = _allocSparkleSlot();
           }
         }
-        const color = sparklePalette[i % sparklePalette.length];
+        const color = sparklePalette[Math.floor(Math.random() * sparklePalette.length)];
         mesh.material.color.setHex(color);
         mesh.material.opacity = 1.0;
-        const angle = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.5;
-        const radius = (0.36 + Math.random() * 0.28) * scaleMult;
+        const angle = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.75;
+        const radius = (0.44 + Math.random() * 0.46) * orbitMult;
         mesh.position.set(
           ox + Math.cos(angle) * radius,
-          oy + (originY * sc) + (Math.random() - 0.3) * 0.45 * scaleMult,
-          Math.sin(angle) * radius * 0.48 + 0.12
+          oy + (originY * sc) + (Math.random() - 0.35) * 0.65 * orbitMult,
+          Math.sin(angle) * radius * 0.48 + 0.16
         );
-        const baseScale = (0.48 + Math.random() * 0.28) * scaleMult;
+        const baseScale = (0.52 + Math.random() * 0.30) * starVisScale;
         mesh.scale.setScalar(0.01);
         mesh.visible = true;
         sparkles.push({
           mesh,
           baseScale,
-          vx: Math.cos(angle) * (0.28 + Math.random() * 0.32) * scaleMult,
-          vy: (0.48 + Math.random() * 0.48) * scaleMult,
-          vz: Math.sin(angle) * 0.16 * scaleMult,
-          spin: (Math.random() - 0.5) * 5.0,
+          vx: Math.cos(angle) * (0.24 + Math.random() * 0.28) * velMult,
+          vy: (0.42 + Math.random() * 0.44) * velMult,
+          vz: Math.sin(angle) * 0.16 * velMult,
+          spin: (Math.random() - 0.5) * 5.2,
           phase: Math.random() * Math.PI * 2,
           life: 0,
-          maxLife: 0.68 + Math.random() * 0.34
+          maxLife: 0.76 + Math.random() * 0.38
         });
       }
     }
@@ -396,6 +428,7 @@
     }
 
     function updateSparkles(dt) {
+      const wakeFactor = 0.20 * dt;
       for (let i = sparkles.length - 1; i >= 0; i--) {
         const s = sparkles[i];
         s.life += dt;
@@ -411,15 +444,15 @@
           sparkles.splice(i, 1);
           continue;
         }
-        s.mesh.position.x += s.vx * dt;
-        s.mesh.position.y += s.vy * dt;
+        s.mesh.position.x += s.vx * dt + smoothScrollVx * wakeFactor;
+        s.mesh.position.y += s.vy * dt + smoothScrollVy * wakeFactor;
         s.mesh.position.z += s.vz * dt;
         s.vy -= 0.72 * dt;
         s.mesh.rotation.z += s.spin * dt;
         s.mesh.rotation.y = Math.sin(s.life * 4.2 + s.phase) * 0.32;
 
-        const pop = u < 0.18 ? (u / 0.18) : 1.0;
-        const twinkle = 0.82 + 0.26 * Math.sin(s.life * 22.0 + s.phase);
+        const pop = u < 0.16 ? (u / 0.16) : 1.0;
+        const twinkle = 0.62 + 0.52 * Math.abs(Math.sin(s.life * 18.0 + s.phase));
         const fade = 1.0 - Math.pow(u, 1.8);
         s.mesh.scale.setScalar(s.baseScale * pop * twinkle * (0.55 + 0.45 * fade));
         s.mesh.material.opacity = fade;
@@ -523,7 +556,7 @@
 
           float rimFade = (1.0 - smoothstep(0.45, 0.98, rad));
           float bladeEdge = smoothstep(0.98, 0.62, rad + 0.08 * bladeNoise);
-          float alpha = clamp(rimFade * bladeEdge * 0.54 * uVisible, 0.0, 0.62);
+          float alpha = clamp(rimFade * bladeEdge * 0.44 * uVisible, 0.0, 0.50);
           gl_FragColor = vec4(col, alpha);
         }
       `
@@ -587,6 +620,127 @@
     const pawFootprintGeo = new THREE.PlaneGeometry(0.22, 0.24);
     const activeFootprints = [];
     const grassBlades = [];
+    const meadowTrailPatches = [];
+    const meadowTrailPool = [];
+    const MEADOW_TRAIL_POOL_SIZE = 18;
+    let meadowTrailSpawnTimer = 0;
+
+    const meadowTrailPatchGeo = new THREE.PlaneGeometry(0.36, 0.24);
+    const meadowTrailMatTemplate = new THREE.ShaderMaterial({
+      uniforms: {
+        uOpacity: { value: 0.20 },
+        uSeed: { value: 0.0 },
+        uWorldviewMode: { value: 0.0 }
+      },
+      transparent: true,
+      depthWrite: false,
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uOpacity;
+        uniform float uSeed;
+        uniform float uWorldviewMode;
+        varying vec2 vUv;
+
+        float hash21(vec2 p) {
+          p = fract(p * vec2(127.1, 311.7) + uSeed * 0.13);
+          p += dot(p, p + 34.23);
+          return fract(p.x * p.y);
+        }
+
+        void main() {
+          vec2 p = vUv * 2.0 - 1.0;
+          float rad = length(p / vec2(0.95, 0.76));
+          if (rad >= 1.0) discard;
+
+          float blade = sin(p.x * 20.0 + uSeed) * cos(p.y * 16.0 + p.x * 4.5);
+          float speck = hash21(floor((vUv + uSeed * 0.07) * 16.0));
+
+          vec3 baseCol = vec3(0.24, 0.68, 0.34);
+          vec3 tipCol  = vec3(0.48, 0.84, 0.44);
+          vec3 hiCol   = vec3(0.62, 0.90, 0.58);
+
+          if (uWorldviewMode > 0.5 && uWorldviewMode < 1.5) {
+            baseCol = vec3(0.06, 0.55, 0.78);
+            tipCol  = vec3(0.13, 0.83, 0.93);
+            hiCol   = vec3(0.95, 0.25, 0.55);
+          } else if (uWorldviewMode >= 1.5 && uWorldviewMode < 2.5) {
+            baseCol = vec3(0.26, 0.30, 0.68);
+            tipCol  = vec3(0.50, 0.55, 0.97);
+            hiCol   = vec3(0.80, 0.88, 1.00);
+          } else if (uWorldviewMode >= 2.5) {
+            baseCol = vec3(0.28, 0.72, 0.38);
+            tipCol  = vec3(0.64, 0.88, 0.40);
+            hiCol   = vec3(0.98, 0.90, 0.52);
+          }
+
+          vec3 col = mix(baseCol, tipCol, smoothstep(-0.4, 0.6, blade));
+          float rimClover = smoothstep(0.35, 0.92, rad);
+          col = mix(col, hiCol, rimClover * 0.32);
+          if (speck > 0.93) {
+            col = mix(col, vec3(1.0, 0.94, 0.48), 0.55);
+          } else if (speck < 0.04) {
+            col = mix(col, vec3(0.98, 0.99, 1.0), 0.45);
+          }
+
+          float soft = (1.0 - smoothstep(0.18, 0.98, rad));
+          float alpha = clamp(soft * (0.68 + 0.14 * blade) * uOpacity, 0.0, 0.22);
+          if (alpha <= 0.004) discard;
+          gl_FragColor = vec4(col, alpha);
+        }
+      `
+    });
+
+    function _allocMeadowTrailSlot() {
+      const mat = meadowTrailMatTemplate.clone();
+      const mesh = new THREE.Mesh(meadowTrailPatchGeo, mat);
+      mesh.rotation.x = -Math.PI / 2 + 0.18;
+      mesh.renderOrder = 1;
+      mesh.visible = false;
+      scene.add(mesh);
+      return mesh;
+    }
+
+    function spawnMeadowTrailPatch(worldX, worldY, worldZ) {
+      if (!stepDetector.trailEnabled) return;
+      if (worldRpgSys && worldRpgSys.isCombatActive()) return;
+      let mesh = meadowTrailPool.pop();
+      if (!mesh) {
+        if (meadowTrailPatches.length >= MEADOW_TRAIL_POOL_SIZE) {
+          const oldest = meadowTrailPatches.shift();
+          mesh = oldest.mesh;
+        } else {
+          mesh = _allocMeadowTrailSlot();
+        }
+      }
+      const sc = Math.max(0.10, stageGroup ? stageGroup.scale.x : 0.10);
+      const visScale = Math.max(0.46, Math.min(1.05, 0.34 + Math.sqrt(sc) * 0.52));
+      mesh.material.uniforms.uOpacity.value = 0.20;
+      mesh.material.uniforms.uSeed.value = Math.random() * 100.0;
+      mesh.material.uniforms.uWorldviewMode.value = meadowUniforms.uWorldviewMode.value;
+      mesh.position.set(
+        worldX + (Math.random() - 0.5) * 0.03 * visScale,
+        worldY + 0.003,
+        worldZ + 0.02 + (Math.random() - 0.5) * 0.025 * visScale
+      );
+      mesh.rotation.x = -Math.PI / 2 + 0.18;
+      mesh.rotation.z = (Math.random() - 0.5) * 0.22;
+      mesh.scale.setScalar(visScale);
+      mesh.renderOrder = 1;
+      mesh.visible = true;
+      meadowTrailPatches.push({
+        mesh,
+        life: 0,
+        maxLife: 1.35,
+        baseScale: visScale
+      });
+    }
+
     const stepDetector = {
       leftWasDown: true,
       rightWasDown: true,
@@ -620,11 +774,11 @@
         }
       }
       const mat = mesh.material;
-      mat.uniforms.uOpacity.value = 0.82;
+      mat.uniforms.uOpacity.value = 0.50;
       mat.uniforms.uTint.value.setHex(side < 0 ? 0x1e4e3a : 0x22543d);
       mat.uniforms.uGlow.value.setHex(0x86efac);
 
-      mesh.rotation.x = -Math.PI / 2;
+      mesh.rotation.x = -Math.PI / 2 + 0.18;
       mesh.rotation.z = -yaw * 0.35 + (side * -0.10);
       mesh.position.set(worldX, shadowPlane.position.y + 0.006, worldZ + 0.02);
       mesh.renderOrder = 3;
@@ -638,7 +792,7 @@
       });
     }
 
-    const grassBladeGeo = new THREE.SphereGeometry(0.016, 8, 8);
+    const grassBladeGeo = new THREE.ConeGeometry(0.016, 0.072, 4);
     const grassColors = [0x4ade80, 0x22c55e, 0x86efac, 0xa3e635, 0xfef08a];
     const grassPool = [];
     const GRASS_POOL_SIZE = 24;
@@ -646,7 +800,7 @@
       const mat = new THREE.MeshBasicMaterial({
         color: 0x4ade80,
         transparent: true,
-        opacity: 0.95,
+        opacity: 0.68,
         depthWrite: false,
         toneMapped: false
       });
@@ -660,7 +814,7 @@
       if (!stepDetector.trailEnabled) return;
       if (worldRpgSys && worldRpgSys.isCombatActive()) return;
       const sc = Math.max(0.10, stageGroup ? stageGroup.scale.x : 0.10);
-      const tuftMult = Math.max(0.24, Math.min(1.0, sc * 1.25));
+      const tuftMult = Math.max(0.38, Math.min(0.82, 0.26 + Math.sqrt(sc) * 0.42));
       for (let i = 0; i < count; i++) {
         let mesh = grassPool.pop();
         if (!mesh) {
@@ -673,7 +827,7 @@
         }
         const col = grassColors[i % grassColors.length];
         mesh.material.color.setHex(col);
-        mesh.material.opacity = 0.95;
+        mesh.material.opacity = 0.68;
         const ang = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.6;
         const spd = (0.24 + Math.random() * 0.34) * tuftMult;
         mesh.position.set(
@@ -722,14 +876,24 @@
           gb.mesh.material.dispose();
         }
       }
+      while (meadowTrailPatches.length > 0) {
+        const mp = meadowTrailPatches.pop();
+        mp.mesh.visible = false;
+        if (meadowTrailPool.length < MEADOW_TRAIL_POOL_SIZE) {
+          meadowTrailPool.push(mp.mesh);
+        } else {
+          scene.remove(mp.mesh);
+          mp.mesh.material.dispose();
+        }
+      }
     }
 
     function updateFootprintsAndGrass(dt, groundY) {
-      // Scroll footprints opposite to true 2D travel direction so they stay planted on the desktop ground!
-      const scrollMag = currentActionName === 'Run' ? 0.92 : (currentActionName === 'Walk' ? 0.45 : 0.0);
-      const yaw = stageGroup.rotation.y;
-      const scrollVx = -Math.sin(yaw) * scrollMag;
-      const scrollVz = -Math.cos(yaw) * scrollMag * 0.35;
+      // Scroll footprints, grass tufts & meadow patches opposite to smoothed 2D travel direction!
+      const scrollVx = smoothScrollVx;
+      const scrollVy = smoothScrollVy;
+      const scrollVz = smoothScrollVz;
+      const visFootScale = Math.max(0.36, stageGroup.scale.x);
       for (let i = activeFootprints.length - 1; i >= 0; i--) {
         const fp = activeFootprints[i];
         fp.life += dt;
@@ -746,13 +910,37 @@
           continue;
         }
         fp.mesh.position.x += scrollVx * dt;
+        fp.mesh.position.y += scrollVy * dt;
         fp.mesh.position.z += scrollVz * dt;
-        fp.mesh.position.y = groundY + 0.006;
-        // Hold crisp for first 1.2s, then smooth fade out to 2.55s
-        const fade = u < 0.45 ? 1.0 : (1.0 - smoothstep(0.45, 1.0, u));
-        fp.mesh.material.uniforms.uOpacity.value = 0.82 * fade;
-        const s = 0.85 + 0.18 * smoothstep(0.0, 0.15, u);
-        fp.mesh.scale.setScalar(s * Math.max(0.10, stageGroup.scale.x));
+        // Hold softly for first 1.1s, then smooth fade out to 2.55s
+        const fade = u < 0.42 ? 1.0 : (1.0 - smoothstep(0.42, 1.0, u));
+        fp.mesh.material.uniforms.uOpacity.value = 0.50 * fade;
+        const s = 0.85 + 0.16 * smoothstep(0.0, 0.15, u);
+        fp.mesh.scale.setScalar(s * visFootScale);
+      }
+
+      for (let i = meadowTrailPatches.length - 1; i >= 0; i--) {
+        const mp = meadowTrailPatches[i];
+        mp.life += dt;
+        const u = mp.life / mp.maxLife;
+        if (u >= 1.0) {
+          mp.mesh.visible = false;
+          if (meadowTrailPool.length < MEADOW_TRAIL_POOL_SIZE) {
+            meadowTrailPool.push(mp.mesh);
+          } else {
+            scene.remove(mp.mesh);
+            mp.mesh.material.dispose();
+          }
+          meadowTrailPatches.splice(i, 1);
+          continue;
+        }
+        mp.mesh.position.x += scrollVx * dt;
+        mp.mesh.position.y += scrollVy * dt;
+        mp.mesh.position.z += scrollVz * dt;
+        const fade = Math.pow(1.0 - smoothstep(0.10, 1.0, u), 1.35);
+        mp.mesh.material.uniforms.uOpacity.value = 0.20 * fade;
+        const grow = 0.96 + 0.20 * smoothstep(0.0, 0.40, u);
+        mp.mesh.scale.setScalar(mp.baseScale * grow);
       }
 
       for (let i = grassBlades.length - 1; i >= 0; i--) {
@@ -771,16 +959,16 @@
           continue;
         }
         const bSc = gb.baseScale || 1.0;
-        gb.mesh.position.x += (gb.vx + scrollVx * 0.6 * bSc) * dt;
-        gb.mesh.position.y += gb.vy * dt;
-        gb.mesh.position.z += (gb.vz + scrollVz * 0.4 * bSc) * dt;
+        gb.mesh.position.x += (gb.vx + scrollVx * 0.75) * dt;
+        gb.mesh.position.y += (gb.vy + scrollVy * 0.75) * dt;
+        gb.mesh.position.z += (gb.vz + scrollVz * 0.45) * dt;
         gb.vy -= 1.45 * bSc * dt;
-        if (gb.mesh.position.y < groundY + 0.008 * bSc) {
+        if (gb.mesh.position.y < groundY + 0.008 * bSc && scrollVy <= 0.05) {
           gb.mesh.position.y = groundY + 0.008 * bSc;
           gb.vy = Math.abs(gb.vy) * 0.25;
         }
         gb.mesh.rotation.z += gb.rotZ * dt;
-        gb.mesh.material.opacity = 1.0 - Math.pow(u, 1.6);
+        gb.mesh.material.opacity = 0.68 * (1.0 - Math.pow(u, 1.6));
         gb.mesh.scale.setScalar(bSc * (1.0 - 0.35 * u));
       }
     }
@@ -2047,9 +2235,10 @@
         this.vel += dv;
       }
       step(dt) {
-        const clamped = Math.min(Math.max(dt, 0.001), 0.033);
-        const sub = clamped * 0.5;
-        for (let s = 0; s < 2; s++) {
+        const clamped = Math.min(Math.max(dt, 0.001), 0.060);
+        const steps = clamped > 0.025 ? 3 : 2;
+        const sub = clamped / steps;
+        for (let s = 0; s < steps; s++) {
           const force = -this.omega * this.omega * (this.pos - this.target) - 2.0 * this.zeta * this.omega * this.vel;
           this.vel += force * sub;
           this.pos = Math.max(-0.65, Math.min(0.65, this.pos + this.vel * sub));
@@ -2095,6 +2284,7 @@
     let stageYawOverride = null;
     let currentFacingYaw = 0;
     let prevFacingYaw = 0;
+    let smoothedYawVel = 0;
     let prevPivotY = 0;
     const dragState = { active: false, vx: 0, vy: 0, blend: 0 };
     const fallState = { active: false, vy: 0, blend: 0 };
@@ -5487,7 +5677,7 @@
     // =========================================================================
     let isBuiltInRig = false;
     const GROUNDED_STANCE_ACTIONS = new Set([
-      'Idle', 'Walk', 'Run', 'Talk', 'Pet', 'DropLand', 'Sleepy', 'Shy', 'Sad'
+      'Idle', 'Talk', 'Pet', 'DropLand', 'Sleepy', 'Shy', 'Sad'
     ]);
 
     function mountModel(rawModel, embeddedAnimations = [], isProcedural = false) {
@@ -5828,6 +6018,7 @@
       if (nextYaw !== null && (snap || wasNull)) {
         currentFacingYaw = Math.atan2(Math.sin(nextYaw), Math.cos(nextYaw));
         prevFacingYaw = currentFacingYaw;
+        smoothedYawVel = 0;
         stageGroup.rotation.y = currentFacingYaw;
       }
     }
@@ -5879,16 +6070,17 @@
       gazeState.attentionWeight = Math.max(0.0, Math.min(1.0, Number(weight) || 0.0));
     }
 
-    let userScaleFactor = 0.10;
+    let userScaleFactor = 0.20;
     let actionZoomMult = 1.0;
-    function setScaleFactor(scale = 0.10) {
-      userScaleFactor = Math.max(0.10, Math.min(2.5, Number(scale) || 0.10));
+    function setScaleFactor(scale = 0.20) {
+      userScaleFactor = Math.max(0.10, Math.min(2.5, Number(scale) || 0.20));
+      lastHeadAnchorEmitMs = 0;
       const inCombat = Boolean(worldRpgSys && worldRpgSys.isCombatActive());
       if (!inCombat) {
         const eff = userScaleFactor * actionZoomMult;
         stageGroup.scale.setScalar(eff);
         shadowPlane.scale.setScalar(eff);
-        if (meadowStripMesh) meadowStripMesh.scale.setScalar(eff);
+        if (meadowStripMesh) meadowStripMesh.scale.setScalar(Math.max(0.32, eff));
       }
     }
 
@@ -5988,14 +6180,17 @@
     window.gazeState = gazeState;
     window.stageGroup = stageGroup;
     window.meadowStripMesh = meadowStripMesh;
+    window.meadowTrailPatches = meadowTrailPatches;
     window.activeFootprints = activeFootprints;
     window.spawnFootprint = spawnFootprint;
     window.spawnGrassTuftBurst = spawnGrassTuftBurst;
-    let locoSpeedPx = 0;
-    let locoTimeScale = 1.0;
     function setLocomotionVelocity(vx, vy) {
-      locoSpeedPx = Math.hypot(Number(vx) || 0, Number(vy) || 0);
+      locoVxPx = Number(vx) || 0;
+      locoVyPx = Number(vy) || 0;
+      locoSpeedPx = Math.hypot(locoVxPx, locoVyPx);
       if (locoSpeedPx <= 3.5) {
+        locoVxPx = 0;
+        locoVyPx = 0;
         locoSpeedPx = 0;
       }
     }
@@ -6013,70 +6208,195 @@
     window.getCurrentActionName = () => currentActionName;
     window.isSceneReady = () => Boolean(mixer && currentAction);
 
-    // Solo Play & World RPG Subsystems (loaded lazily after Frame 2 character_ready)
+    // True On-Demand Lazy Loading for Solo Play & World RPG Subsystems (zero startup overhead)
     let worldRpgSys = null;
     let GLTFLoaderRef = null;
     let DRACOLoaderRef = null;
     let SkeletonUtilsRef = null;
-    let subsystemsReadyResolve = null;
-    const subsystemsReadyPromise = new Promise((r) => { subsystemsReadyResolve = r; });
+    let soloPlayPromise = null;
+    let worldRpgPromise = null;
+    let pendingSoloSkillXP = null;
+    let pendingRpgState = null;
+    let pendingWorldviewTheme = null;
+    let pendingWeaponType = null;
+    let pendingTypingStats = null;
+
+    async function ensureSoloPlayLoaded() {
+      if (soloPlaySys) return soloPlaySys;
+      if (soloPlayPromise) return soloPlayPromise;
+      soloPlayPromise = (async () => {
+        try {
+          const { createSoloPlaySubsystem } = await import('./solo_play.js');
+          soloPlaySys = createSoloPlaySubsystem({
+            THREE,
+            scene,
+            characterPivot,
+            stageGroup,
+            getRigBones: () => rigBones,
+            addBoneEulerOffset,
+            playAnimation,
+            triggerEmotionEmote,
+          });
+          if (pendingSoloSkillXP && typeof soloPlaySys.setSkillXP === 'function') {
+            soloPlaySys.setSkillXP(pendingSoloSkillXP);
+          }
+          return soloPlaySys;
+        } catch (err) {
+          soloPlayPromise = null;
+          console.error('Failed to lazy-load solo_play.js:', err);
+          return null;
+        }
+      })();
+      return soloPlayPromise;
+    }
+
+    async function ensureWorldRpgLoaded() {
+      if (worldRpgSys) return worldRpgSys;
+      if (worldRpgPromise) return worldRpgPromise;
+      worldRpgPromise = (async () => {
+        try {
+          const [
+            { GLTFLoader },
+            { DRACOLoader },
+            SkeletonUtils,
+            { createWorldRPGDefenseSubsystem },
+          ] = await Promise.all([
+            import('three/addons/loaders/GLTFLoader.js'),
+            import('three/addons/loaders/DRACOLoader.js'),
+            import('three/addons/utils/SkeletonUtils.js'),
+            import('./world_rpg_defense.js'),
+          ]);
+          GLTFLoaderRef = GLTFLoader;
+          DRACOLoaderRef = DRACOLoader;
+          SkeletonUtilsRef = SkeletonUtils;
+
+          worldRpgSys = createWorldRPGDefenseSubsystem({
+            THREE,
+            GLTFLoader: GLTFLoaderRef,
+            DRACOLoader: DRACOLoaderRef,
+            SkeletonUtils: SkeletonUtilsRef,
+            createSoftVinylMaterial,
+            scene,
+            camera,
+            characterPivot,
+            stageGroup,
+            shadowPlane,
+            meadowStripMesh,
+            hemiLight,
+            keyLight,
+            fillLight,
+            backRimLight,
+            pawFootprintMatTemplate,
+            getRigBones: () => rigBones,
+            getHeroClips: () => ({
+              Idle: ensureAction('Idle').getClip(),
+              Walk: ensureAction('Walk').getClip(),
+              Run: ensureAction('Run').getClip(),
+              Jump: ensureAction('Jump').getClip(),
+              HappySpin: ensureAction('HappySpin').getClip(),
+            }),
+            setStageYawOverride,
+            setHeroAnimTimeScale: (scale = 1.0) => {
+              if (currentAction) currentAction.setEffectiveTimeScale(scale);
+            },
+            addBoneEulerOffset,
+            playAnimation,
+            triggerEmotionEmote,
+            primaryCharId: CHAR_ID,
+            partnerCharId: PARTNER_CHAR_ID,
+            partnerStageGroup,
+            partnerPivot,
+            getPartnerRigBones: () => partnerRigBones,
+            ensurePartnerRigReady,
+            playPartnerAnimation,
+            isPartnerReady: () => partnerReady,
+          });
+          if (pendingRpgState) {
+            worldRpgSys.syncRPGStateFromPython(pendingRpgState);
+          }
+          if (pendingWorldviewTheme) {
+            worldRpgSys.applyWorldviewTheme(pendingWorldviewTheme, true);
+          }
+          if (pendingWeaponType) {
+            worldRpgSys.setWeaponType(pendingWeaponType);
+          }
+          if (pendingTypingStats && worldRpgSys.syncTypingHudPulse) {
+            worldRpgSys.syncTypingHudPulse(pendingTypingStats);
+          }
+          window.ppongRPGState = worldRpgSys.getRPGState();
+          return worldRpgSys;
+        } catch (err) {
+          worldRpgPromise = null;
+          console.error('Failed to lazy-load world_rpg_defense.js:', err);
+          return null;
+        }
+      })();
+      return worldRpgPromise;
+    }
 
     window.playSoloAction = (key, dur) => {
       if (!soloPlaySys) {
-        subsystemsReadyPromise.then(() => window.playSoloAction(key, dur));
+        ensureSoloPlayLoaded().then((sys) => {
+          if (sys) {
+            if (worldRpgSys && worldRpgSys.isCombatActive()) worldRpgSys.stopCombatAndDefense();
+            sys.playSoloAction(key, dur);
+          }
+        });
         return true;
       }
       if (worldRpgSys && worldRpgSys.isCombatActive()) worldRpgSys.stopCombatAndDefense();
       return soloPlaySys.playSoloAction(key, dur);
     };
     window.stopSoloAction = () => {
-      if (!soloPlaySys) {
-        subsystemsReadyPromise.then(() => { if (soloPlaySys) soloPlaySys.stopSoloAction(); });
-        return;
-      }
-      soloPlaySys.stopSoloAction();
+      if (soloPlaySys) soloPlaySys.stopSoloAction();
     };
-    window.getSoloActionsList = () => {
-      if (soloPlaySys) return soloPlaySys.getAllActions();
-      return {};
-    };
+    window.getSoloActionsList = () => (soloPlaySys ? soloPlaySys.getAllActions() : {});
     window.isSoloPlayingActive = () => Boolean(soloPlaySys && soloPlaySys.isSoloPlayingActive());
-    window.getSoloSkillXP = () => (soloPlaySys ? soloPlaySys.getSkillXP() : {});
-    window.setSoloSkillXP = (obj) => (soloPlaySys ? soloPlaySys.setSkillXP(obj) : null);
+    window.getSoloSkillXP = () => (soloPlaySys ? soloPlaySys.getSkillXP() : (pendingSoloSkillXP || {}));
+    window.setSoloSkillXP = (obj) => {
+      pendingSoloSkillXP = obj;
+      return soloPlaySys ? soloPlaySys.setSkillXP(obj) : null;
+    };
     window.getLastSoloResult = () => (soloPlaySys ? soloPlaySys.getLastResult() : null);
 
     // World RPG, Skirmish, Wave Defense, Consumables & Multi-Worldview Bridge API
     window.startSkirmish = (arch) => {
       if (!worldRpgSys) {
-        subsystemsReadyPromise.then(() => window.startSkirmish(arch));
+        ensureWorldRpgLoaded().then((sys) => sys && sys.startSkirmish(arch));
         return true;
       }
       return worldRpgSys.startSkirmish(arch);
     };
     window.startWaveDefense = (wave) => {
       if (!worldRpgSys) {
-        subsystemsReadyPromise.then(() => window.startWaveDefense(wave));
+        ensureWorldRpgLoaded().then((sys) => sys && sys.startWaveDefense(wave));
         return true;
       }
       return worldRpgSys.startWaveDefense(wave);
     };
-    window.prepareDefenseArena = () => (worldRpgSys && worldRpgSys.prepareDefenseArena ? worldRpgSys.prepareDefenseArena() : false);
+    window.prepareDefenseArena = () => {
+      if (CHAR_ID === 'tree') return false;
+      if (!worldRpgSys) {
+        ensureWorldRpgLoaded().then((sys) => sys && sys.prepareDefenseArena && sys.prepareDefenseArena());
+        return true;
+      }
+      return worldRpgSys.prepareDefenseArena ? worldRpgSys.prepareDefenseArena() : false;
+    };
     window.stopCombatAndDefense = () => (worldRpgSys ? worldRpgSys.stopCombatAndDefense() : null);
     window.showDefenseNotice = (text, accent) => (worldRpgSys && worldRpgSys.showDefenseNotice ? worldRpgSys.showDefenseNotice(text, accent) : false);
     window.triggerCursorSmite = (nx, ny) => (worldRpgSys ? worldRpgSys.triggerCursorSmite(nx, ny) : false);
     window.triggerTacticalSkill = (skillKey) => (worldRpgSys ? worldRpgSys.triggerTacticalSkill(skillKey) : false);
     window.useConsumableItem = (key) => {
+      if (CHAR_ID === 'tree' && !worldRpgSys) return false;
       if (!worldRpgSys) {
-        subsystemsReadyPromise.then(() => window.useConsumableItem(key));
+        ensureWorldRpgLoaded().then((sys) => sys && sys.useConsumableItem(key));
         return true;
       }
       return worldRpgSys.useConsumableItem(key);
     };
     window.setRPGWeaponType = (wep) => {
-      if (!worldRpgSys) {
-        subsystemsReadyPromise.then(() => window.setRPGWeaponType(wep));
-        return true;
-      }
+      pendingWeaponType = wep;
+      if (!worldRpgSys) return true;
       return worldRpgSys.setWeaponType(wep);
     };
     window.applyWorldviewTheme = (themeKey) => {
@@ -6084,10 +6404,8 @@
       if (meadowUniforms && meadowUniforms.uWorldviewMode) {
         meadowUniforms.uWorldviewMode.value = modeMap[themeKey] ?? 0.0;
       }
-      if (!worldRpgSys) {
-        subsystemsReadyPromise.then(() => window.applyWorldviewTheme(themeKey));
-        return null;
-      }
+      pendingWorldviewTheme = themeKey;
+      if (!worldRpgSys) return themeKey;
       const res = worldRpgSys.applyWorldviewTheme(themeKey);
       window.ppongRPGState = worldRpgSys.getRPGState();
       return res;
@@ -6097,17 +6415,21 @@
         const modeMap = { fantasy: 0.0, cyberpunk: 1.0, scifi: 2.0, cozy: 3.0 };
         meadowUniforms.uWorldviewMode.value = modeMap[st.worldview] ?? 0.0;
       }
+      pendingRpgState = st;
       if (!worldRpgSys) {
-        subsystemsReadyPromise.then(() => window.syncRPGStateFromPython(st));
-        return null;
+        window.ppongRPGState = st || {};
+        return st || {};
       }
       const res = worldRpgSys.syncRPGStateFromPython(st);
       window.ppongRPGState = worldRpgSys.getRPGState();
       return res;
     };
-    window.getRPGState = () => (worldRpgSys ? worldRpgSys.getRPGState() : {});
+    window.getRPGState = () => (worldRpgSys ? worldRpgSys.getRPGState() : (pendingRpgState || {}));
     window.isCombatActive = () => Boolean(worldRpgSys && worldRpgSys.isCombatActive());
-    window.syncTypingHudPulse = (typingStats) => (worldRpgSys && worldRpgSys.syncTypingHudPulse ? worldRpgSys.syncTypingHudPulse(typingStats) : false);
+    window.syncTypingHudPulse = (typingStats) => {
+      pendingTypingStats = typingStats;
+      return worldRpgSys && worldRpgSys.syncTypingHudPulse ? worldRpgSys.syncTypingHudPulse(typingStats) : false;
+    };
     window.getWorldRpgSys = () => worldRpgSys;
     window.getPartnerStageGroup = () => partnerStageGroup;
     window.isPartnerReady = () => Boolean(partnerReady);
@@ -6149,7 +6471,7 @@
       camera.updateProjectionMatrix();
       const targetRatio = w > 600
         ? 1.0
-        : Math.min(window.devicePixelRatio || 1, 1.5);
+        : Math.min(window.devicePixelRatio || 1, 1.25);
       renderer.setPixelRatio(targetRatio);
       renderer.setSize(w, h);
       renderer.render(scene, camera);
@@ -6508,17 +6830,15 @@
       prevFacingYaw = currentFacingYaw;
       let yawDelta = desiredStageYaw - currentFacingYaw;
       yawDelta = Math.atan2(Math.sin(yawDelta), Math.cos(yawDelta));
-      const yawLerpRate = stageYawOverride !== null ? 18.5 : 10.5;
-      const rawYawStep = yawDelta * (1.0 - Math.exp(-yawLerpRate * dt));
-      const maxYawStep = (stageYawOverride !== null ? 18.0 : 9.5) * dt;
-      const yawStep = Math.max(-maxYawStep, Math.min(maxYawStep, rawYawStep));
+      const yawStep = yawDelta * (1.0 - Math.exp(-(stageYawOverride !== null ? 15.0 : 10.0) * dt));
       currentFacingYaw = Math.atan2(Math.sin(currentFacingYaw + yawStep), Math.cos(currentFacingYaw + yawStep));
       stageGroup.rotation.y = currentFacingYaw;
 
-      const yawVel = Math.atan2(
+      const rawYawVel = Math.atan2(
         Math.sin(currentFacingYaw - prevFacingYaw),
         Math.cos(currentFacingYaw - prevFacingYaw)
       ) / Math.max(0.001, dt);
+      smoothedYawVel += (rawYawVel - smoothedYawVel) * (1.0 - Math.exp(-10.0 * dt));
       const curPivotY = characterPivot.position.y;
       const vertVel = (curPivotY - prevPivotY) / Math.max(0.001, dt);
       const isInAirAction = currentActionName === 'Jump' || currentActionName === 'DropLand' || fallState.active || dragState.active;
@@ -6589,11 +6909,20 @@
           microLife.fidgetPhase = -1;
         }
 
-        if (currentActionName === 'Run') {
+        const isMovingSparkle = (
+          currentActionName === 'Run'
+          || currentActionName === 'Walk'
+          || locoSpeedPx > 6.0
+          || supermanFlyState.active
+          || spiderSwingState.active
+        );
+        if (isMovingSparkle) {
+          const fastMove = (currentActionName === 'Run' || supermanFlyState.active || spiderSwingState.active);
           microLife.runSparkleTimer -= dt;
           if (microLife.runSparkleTimer <= 0) {
-            microLife.runSparkleTimer = 0.24;
-            spawnSparkles(1, 0.14);
+            microLife.runSparkleTimer = fastMove ? 0.11 : 0.16;
+            const spCount = fastMove ? 2 : (Math.random() < 0.55 ? 2 : 1);
+            spawnSparkles(spCount, (fastMove ? 0.45 : 0.50) + Math.random() * (fastMove ? 1.25 : 1.15));
           }
         }
         if (petState.active) {
@@ -6608,9 +6937,9 @@
       const airFallVy = fallState.active ? fallState.vy : 0;
       springs.earLeftPitch.target = -vertVel * 0.14 - (fallState.active ? 0.38 : 0);
       springs.earRightPitch.target = -vertVel * 0.14 - (fallState.active ? 0.38 : 0);
-      springs.earRoll.target = -yawVel * 0.06 - dragState.vx * 0.25;
+      springs.earRoll.target = -smoothedYawVel * 0.06 - dragState.vx * 0.25;
       springs.hornPitch.target = -vertVel * 0.05;
-      springs.tailYaw1.target = -yawVel * 0.16 - dragState.vx * 0.35;
+      springs.tailYaw1.target = -smoothedYawVel * 0.16 - dragState.vx * 0.35;
       springs.tailYaw2.target = springs.tailYaw1.pos * 1.15;
       springs.tailPitch.target = -vertVel * 0.22 + dragState.vy * 0.25 - airFallVy * 0.18;
       if (microLife.fidgetPhase < 0 || microLife.fidgetType !== 2) {
@@ -6750,7 +7079,7 @@
         stageGroup.rotation.x = 0;
       }
 
-      // 4. Real-Time Post-Mixer Ground Contact Clamp (scale-normalized so Run/Walk never bounce!)
+      // 4. Real-Time Post-Mixer Ground Contact Clamp (skip Walk/Run: analytical computeGroundedHipY already bakes ground contact)
       if (
         isBuiltInRig &&
         dragState.blend <= 0.005 &&
@@ -6761,7 +7090,9 @@
         rigBones.hips &&
         rigBones.leftFoot &&
         rigBones.rightFoot &&
-        currentActionName !== 'Sit'
+        currentActionName !== 'Sit' &&
+        currentActionName !== 'Walk' &&
+        currentActionName !== 'Run'
       ) {
         stageGroup.updateMatrixWorld(true);
         const sY = Math.max(0.05, stageGroup.scale.y);
@@ -6771,7 +7102,7 @@
         const safeClampY = Math.max(-0.04, Math.min(0.04, minSoleLocalY));
         if (GROUNDED_STANCE_ACTIONS.has(currentActionName)) {
           rigBones.hips.position.y -= safeClampY;
-        } else if (minSoleLocalY < 0) {
+        } else if (minSoleLocalY < -0.002) {
           rigBones.hips.position.y -= Math.max(-0.04, minSoleLocalY);
         }
       }
@@ -6939,6 +7270,7 @@
       mixer.stopAllAction();
       clearSparkles();
       Object.values(springs).forEach((sp) => { sp.pos = 0; sp.vel = 0; sp.target = 0; });
+      smoothedYawVel = 0;
 
       dragState.active = !!opts.drag;
       dragState.vx = opts.vx || 0;
@@ -7021,7 +7353,18 @@
 
     function emitProjectedHeadAnchor(force = false, nowMs = performance.now()) {
       if (!rigBones || (!rigBones.horn && !rigBones.head)) return;
-      if (!force && (nowMs - lastHeadAnchorEmitMs) < 95) return;
+      if (!force) {
+        if (
+          locoSpeedPx > 3.5
+          || currentActionName === 'Walk'
+          || currentActionName === 'Run'
+          || spiderSwingState.active
+          || supermanFlyState.active
+        ) {
+          return;
+        }
+        if ((nowMs - lastHeadAnchorEmitMs) < 600) return;
+      }
       if (rigBones.horn) {
         rigBones.horn.getWorldPosition(headAnchorProj);
         const tipOffset = CHAR_ID === 'tree' ? 0.28 : 0.42;
@@ -7048,33 +7391,38 @@
         }
       }
 
-      // Project tight 2D silhouette bounding box from key 3D body joints
-      let minBx = sx - 12, maxBx = sx + 12, minBy = sy, maxBy = hy + 18;
+      // Project generous 2D silhouette bounding box covering chibi head, ears, hood, torso & feet
+      let minBx = sx - 24, maxBx = sx + 24, minBy = sy - 8, maxBy = hy + 28;
       const sampleJoints = [
         rigBones.hips, rigBones.chest, rigBones.head, rigBones.horn,
         rigBones.leftHand, rigBones.rightHand, rigBones.leftFoot, rigBones.rightFoot,
       ];
+      const worldHalfRad = 1.05 * Math.max(0.08, stageGroup.scale.x);
       for (let i = 0; i < sampleJoints.length; i++) {
         const jn = sampleJoints[i];
         if (!jn) continue;
         jn.getWorldPosition(tmpDiagA);
-        tmpDiagA.project(camera);
-        if (Number.isFinite(tmpDiagA.x) && Number.isFinite(tmpDiagA.y)) {
-          const px = (tmpDiagA.x * 0.5 + 0.5) * w;
-          const py = (-tmpDiagA.y * 0.5 + 0.5) * h;
-          if (px < minBx) minBx = px;
-          if (px > maxBx) maxBx = px;
-          if (py < minBy) minBy = py;
-          if (py > maxBy) maxBy = py;
+        for (let sxSign = -1; sxSign <= 1; sxSign += 2) {
+          tmpVecL.copy(tmpDiagA);
+          tmpVecL.x += sxSign * worldHalfRad;
+          tmpVecL.project(camera);
+          if (Number.isFinite(tmpVecL.x) && Number.isFinite(tmpVecL.y)) {
+            const px = (tmpVecL.x * 0.5 + 0.5) * w;
+            const py = (-tmpVecL.y * 0.5 + 0.5) * h;
+            if (px < minBx) minBx = px;
+            if (px > maxBx) maxBx = px;
+            if (py < minBy) minBy = py;
+            if (py > maxBy) maxBy = py;
+          }
         }
       }
       const sc = Math.max(0.08, userScaleFactor);
-      const padX = Math.max(16, Math.round(46 * sc));
-      const padY = Math.max(14, Math.round(34 * sc));
+      const padX = Math.max(38, Math.round(78 * sc));
+      const padY = Math.max(34, Math.round(64 * sc));
       const bx0 = Math.max(0, Math.round(minBx - padX));
-      const by0 = Math.max(0, Math.round(minBy - padY * 0.75));
+      const by0 = Math.max(0, Math.round(minBy - padY * 0.85));
       const bx1 = Math.min(w, Math.round(maxBx + padX));
-      const by1 = Math.min(h, Math.round(maxBy + padY * 0.55));
+      const by1 = Math.min(h, Math.round(maxBy + padY * 0.70));
       const bKey = `${Math.round(bx0 / 4)}:${Math.round(by0 / 4)}:${Math.round(bx1 / 4)}:${Math.round(by1 / 4)}`;
 
       if (!force && Math.abs(sx - lastProjX) < 3 && Math.abs(sy - lastProjY) < 3 && bKey === lastProjBoundsKey) return;
@@ -7097,121 +7445,39 @@
       });
     }
 
+    window.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      if (typeof window.emitPpongSync === 'function') {
+        window.emitPpongSync({ type: 'js_right_click', x: Math.round(e.clientX || 0), y: Math.round(e.clientY || 0) });
+      }
+    });
+
     async function initDeferredSubsystems() {
       try {
-        const [
-          { RoomEnvironment },
-          { GLTFLoader },
-          { DRACOLoader },
-          SkeletonUtils,
-          { createSoloPlaySubsystem },
-          { createWorldRPGDefenseSubsystem },
-        ] = await Promise.all([
-          import('three/addons/environments/RoomEnvironment.js'),
-          import('three/addons/loaders/GLTFLoader.js'),
-          import('three/addons/loaders/DRACOLoader.js'),
-          import('three/addons/utils/SkeletonUtils.js'),
-          import('./solo_play.js'),
-          import('./world_rpg_defense.js'),
-        ]);
-
-        GLTFLoaderRef = GLTFLoader;
-        DRACOLoaderRef = DRACOLoader;
-        SkeletonUtilsRef = SkeletonUtils;
-
-        if (!scene.environment) {
-          const pmremGenerator = new THREE.PMREMGenerator(renderer);
-          const envScene = new RoomEnvironment();
-          const envRT = pmremGenerator.fromScene(envScene, 0.04);
-          scene.environment = envRT.texture;
-          if (typeof envScene.dispose === 'function') envScene.dispose();
-          pmremGenerator.dispose();
-        }
-
-        soloPlaySys = createSoloPlaySubsystem({
-          THREE,
-          scene,
-          characterPivot,
-          stageGroup,
-          getRigBones: () => rigBones,
-          addBoneEulerOffset,
-          playAnimation,
-          triggerEmotionEmote,
-        });
-
-        worldRpgSys = createWorldRPGDefenseSubsystem({
-          THREE,
-          GLTFLoader: GLTFLoaderRef,
-          DRACOLoader: DRACOLoaderRef,
-          SkeletonUtils: SkeletonUtilsRef,
-          createSoftVinylMaterial,
-          scene,
-          camera,
-          characterPivot,
-          stageGroup,
-          shadowPlane,
-          meadowStripMesh,
-          hemiLight,
-          keyLight,
-          fillLight,
-          backRimLight,
-          pawFootprintMatTemplate,
-          getRigBones: () => rigBones,
-          getHeroClips: () => ({
-            Idle: ensureAction('Idle').getClip(),
-            Walk: ensureAction('Walk').getClip(),
-            Run: ensureAction('Run').getClip(),
-            Jump: ensureAction('Jump').getClip(),
-            HappySpin: ensureAction('HappySpin').getClip(),
-          }),
-          setStageYawOverride,
-          setHeroAnimTimeScale: (scale = 1.0) => {
-            if (currentAction) currentAction.setEffectiveTimeScale(scale);
-          },
-          addBoneEulerOffset,
-          playAnimation,
-          triggerEmotionEmote,
-          soloPlaySys,
-          primaryCharId: CHAR_ID,
-          partnerCharId: PARTNER_CHAR_ID,
-          partnerStageGroup,
-          partnerPivot,
-          getPartnerRigBones: () => partnerRigBones,
-          ensurePartnerRigReady,
-          playPartnerAnimation,
-          isPartnerReady: () => partnerReady,
-        });
-        window.ppongRPGState = worldRpgSys.getRPGState();
-
         if (document.fonts && typeof document.fonts.load === 'function') {
           document.fonts.load('700 40px "Jua"').catch(() => {});
           document.fonts.load('700 40px "Pretendard"').catch(() => {});
         }
       } catch (err) {
-        console.error('Failed to init deferred solo play / world RPG subsystem:', err);
+        console.error('Failed to init deferred lightweight setup:', err);
       }
 
-      if (subsystemsReadyResolve) {
-        subsystemsReadyResolve();
-        subsystemsReadyResolve = null;
-      }
-
-      // Warm remaining animations lazily in 2-clip slices during idle frames
+      // Warm remaining animations lazily in 1-clip slices during idle frames
       const remaining = CANONICAL_ACTIONS.filter((name) => !actions[name]);
       let warmIdx = 0;
       const warmChunk = () => {
         if (warmIdx >= remaining.length) return;
-        const sliceEnd = Math.min(remaining.length, warmIdx + 2);
+        const sliceEnd = Math.min(remaining.length, warmIdx + 1);
         for (; warmIdx < sliceEnd; warmIdx++) {
           try {
             ensureAction(remaining[warmIdx]);
           } catch (_err) {}
         }
         if (warmIdx < remaining.length) {
-          setTimeout(warmChunk, 16);
+          setTimeout(warmChunk, 140);
         }
       };
-      setTimeout(warmChunk, 16);
+      setTimeout(warmChunk, 140);
 
       if (pendingMeshCacheGeos) {
         const toCache = pendingMeshCacheGeos;
@@ -7225,10 +7491,59 @@
       });
     }
 
+    window.ensureSoloPlayLoaded = ensureSoloPlayLoaded;
+    window.ensureWorldRpgLoaded = ensureWorldRpgLoaded;
     window.getMotionDiagnostics = getMotionDiagnostics;
     window.poseForCapture = poseForCapture;
     window.captureCanvasPng = captureCanvasPng;
     window.resumeLiveLoop = resumeLiveLoop;
+    window.getPerformanceDiagnostics = () => ({
+      renderedFrames,
+      targetIntervalMs: getTargetFrameIntervalMs(Boolean(worldRpgSys && worldRpgSys.isCombatActive())),
+      worldRpgLoaded: Boolean(worldRpgSys),
+      soloPlayLoaded: Boolean(soloPlaySys),
+      userScaleFactor,
+      charId: CHAR_ID,
+      sparklesActive: sparkles.length,
+      meadowTrailActive: meadowTrailPatches.length,
+      footprintsActive: activeFootprints.length,
+      grassBladesActive: grassBlades.length,
+    });
+
+    let lastRenderMs = 0;
+    function getTargetFrameIntervalMs(inCombatMode) {
+      if (document.hidden) return 1000;
+      if (
+        inCombatMode
+        || dragState.active
+        || fallState.active
+        || spiderSwingState.active
+        || supermanFlyState.active
+        || locoSpeedPx > 3.5
+        || currentActionName === 'Walk'
+        || currentActionName === 'Run'
+        || sparkles.length > 0
+        || meadowTrailPatches.length > 0
+        || activeFootprints.length > 0
+        || grassBlades.length > 0
+      ) {
+        return 0;
+      }
+      if (
+        renderedFrames < 6
+        || (currentActionName !== 'Idle' && currentActionName !== 'Sit' && currentActionName !== 'Sleepy')
+        || petState.active
+        || peekState.active
+        || magicDoodleState.active
+        || magicDoodleState.lingerTime > 0
+        || (soloPlaySys && soloPlaySys.isSoloPlayingActive())
+        || activeEmotes.length > 0
+        || Math.abs(stageGroup.rotation.z) > 0.002
+      ) {
+        return 1000 / 30;
+      }
+      return 1000 / 20;
+    }
 
     function animate(nowMs = performance.now()) {
       requestAnimationFrame(animate);
@@ -7236,20 +7551,30 @@
         renderer.render(scene, camera);
         return;
       }
+      if (document.hidden) {
+        prevFrameMs = 0;
+        return;
+      }
 
-      let dt = prevFrameMs > 0 ? (nowMs - prevFrameMs) * 0.001 : (1 / 60);
+      const inCombatMode = Boolean(worldRpgSys && worldRpgSys.isCombatActive());
+      const targetIntervalMs = getTargetFrameIntervalMs(inCombatMode);
+      if (targetIntervalMs > 0 && lastRenderMs > 0 && (nowMs - lastRenderMs) < (targetIntervalMs - 1.5)) {
+        return;
+      }
+      lastRenderMs = nowMs;
+
+      let dt = prevFrameMs > 0 ? (nowMs - prevFrameMs) * 0.001 : (targetIntervalMs > 0 ? targetIntervalMs * 0.001 : (1 / 60));
       prevFrameMs = nowMs;
-      dt = Math.max(0.001, Math.min(dt, 0.033));
+      dt = Math.max(0.004, Math.min(dt, 0.065));
       microLife.time += dt;
 
       // 0. Apply Stage Scale FIRST so matrixWorld, floor-clamp & shadow match the current frame
-      const inCombatMode = Boolean(worldRpgSys && worldRpgSys.isCombatActive());
       if (!inCombatMode) {
         actionZoomMult = THREE.MathUtils.lerp(actionZoomMult, 1.0, 1.0 - Math.exp(-8.0 * dt));
         const effScale = userScaleFactor * actionZoomMult;
         stageGroup.scale.setScalar(effScale);
         shadowPlane.scale.setScalar(effScale);
-        if (meadowStripMesh) meadowStripMesh.scale.setScalar(effScale);
+        if (meadowStripMesh) meadowStripMesh.scale.setScalar(Math.max(0.32, effScale));
       } else {
         actionZoomMult = 1.0;
       }
@@ -7267,9 +7592,9 @@
           if (locoSpeedPx > 3.5) {
             const scaleNorm = Math.max(0.30, Math.min(2.2, userScaleFactor / 0.30));
             const refSpeed = (currentActionName === 'Run' ? 195.0 : 98.0) * Math.pow(scaleNorm, 0.35);
-            targetScale = Math.max(0.72, Math.min(1.42, locoSpeedPx / Math.max(40.0, refSpeed)));
+            targetScale = Math.max(0.92, Math.min(1.08, locoSpeedPx / Math.max(40.0, refSpeed)));
           }
-          locoTimeScale = THREE.MathUtils.lerp(locoTimeScale, targetScale, 1.0 - Math.exp(-10.0 * dt));
+          locoTimeScale = THREE.MathUtils.lerp(locoTimeScale, targetScale, 1.0 - Math.exp(-6.0 * dt));
           currentAction.setEffectiveTimeScale(locoTimeScale);
         } else if (!inCombatMode) {
           locoTimeScale = 1.0;
@@ -7319,6 +7644,13 @@
         partnerStageGroup.updateMatrixWorld(true);
       }
 
+      // Smooth desktop scroll velocity once per frame so sparkles, meadow ribbon, and footprints move seamlessly together
+      const rawScroll = getGroundDesktopScrollVel();
+      const scrollBlend = 1.0 - Math.exp(-16.0 * dt);
+      smoothScrollVx += (rawScroll.vx - smoothScrollVx) * scrollBlend;
+      smoothScrollVy += (rawScroll.vy - smoothScrollVy) * scrollBlend;
+      smoothScrollVz += (rawScroll.vz - smoothScrollVz) * scrollBlend;
+
       // 7. Update dual-foot soft contact shadow & sparkles
       updateContactShadow();
       updateSparkles(dt);
@@ -7326,7 +7658,7 @@
       // 8. Scale-normalized Meadow Grass Strip & rising-edge Footprints
       const groundY = stageGroup.position.y;
       const sY = Math.max(0.05, stageGroup.scale.y);
-      if (meadowStripMesh) {
+      if (meadowStripMesh && meadowStripMesh.visible && meadowUniforms.uVisible.value > 0.01) {
         meadowUniforms.uTime.value = microLife.time;
         if (rigBones.leftFoot && rigBones.rightFoot) {
           rigBones.leftFoot.getWorldPosition(tmpVecL);
@@ -7341,6 +7673,27 @@
       }
 
       const isWalkingOrRunning = (currentActionName === 'Walk' || currentActionName === 'Run');
+      if (
+        stepDetector.trailEnabled
+        && !inCombatMode
+        && !dragState.active
+        && !fallState.active
+        && (isWalkingOrRunning || locoSpeedPx > 8.0)
+      ) {
+        meadowTrailSpawnTimer -= dt;
+        trailDistAccum += Math.hypot(smoothScrollVx, smoothScrollVy) * dt;
+        if (trailDistAccum >= 0.18 || meadowTrailSpawnTimer <= 0) {
+          trailDistAccum = 0;
+          meadowTrailSpawnTimer = 0.14;
+          const mx = (rigBones.hips ? tmpVecH.x : stageGroup.position.x);
+          const mz = (rigBones.hips ? tmpVecH.z : stageGroup.position.z);
+          spawnMeadowTrailPatch(mx, groundY, mz);
+        }
+      } else {
+        meadowTrailSpawnTimer = 0;
+        trailDistAccum = 0;
+      }
+
       if (isWalkingOrRunning && !dragState.active && !fallState.active && rigBones.leftFoot && rigBones.rightFoot) {
         tmpDiagA.set(0, -0.035, 0.015).applyMatrix4(rigBones.leftFoot.matrixWorld);
         tmpDiagB.set(0, -0.035, 0.015).applyMatrix4(rigBones.rightFoot.matrixWorld);
@@ -7354,13 +7707,11 @@
         if (lGround && !stepDetector.leftWasDown && stepDetector.leftCooldown <= 0) {
           spawnFootprint(tmpDiagA.x, tmpDiagA.z, -1, stageGroup.rotation.y);
           spawnGrassTuftBurst(tmpDiagA.x, groundY, tmpDiagA.z, currentActionName === 'Run' ? 3 : 2);
-          springs.landingSquash.impulse(currentActionName === 'Run' ? -0.04 : -0.025);
           stepDetector.leftCooldown = currentActionName === 'Run' ? 0.24 : 0.32;
         }
         if (rGround && !stepDetector.rightWasDown && stepDetector.rightCooldown <= 0) {
           spawnFootprint(tmpDiagB.x, tmpDiagB.z, 1, stageGroup.rotation.y);
           spawnGrassTuftBurst(tmpDiagB.x, groundY, tmpDiagB.z, currentActionName === 'Run' ? 3 : 2);
-          springs.landingSquash.impulse(currentActionName === 'Run' ? -0.04 : -0.025);
           stepDetector.rightCooldown = currentActionName === 'Run' ? 0.24 : 0.32;
         }
         stepDetector.leftWasDown = lGround;

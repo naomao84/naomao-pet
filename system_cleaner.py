@@ -49,10 +49,26 @@ def get_system_memory_info() -> Dict[str, Any]:
     return {"load_pct": 0, "total_mb": 0.0, "avail_mb": 0.0, "used_mb": 0.0}
 
 
-def get_process_working_set_mb() -> float:
-    """Returns current process working set size in megabytes."""
+def _setup_win32_memory_apis():
     kernel32 = ctypes.windll.kernel32
     psapi = ctypes.windll.psapi
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    psapi.GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD]
+    psapi.GetProcessMemoryInfo.restype = wintypes.BOOL
+    psapi.EmptyWorkingSet.argtypes = [wintypes.HANDLE]
+    psapi.EmptyWorkingSet.restype = wintypes.BOOL
+    return kernel32, psapi
+
+
+def get_process_working_set_mb() -> float:
+    """Returns current process working set size in megabytes."""
+    kernel32, psapi = _setup_win32_memory_apis()
     h_proc = kernel32.GetCurrentProcess()
 
     class PROCESS_MEMORY_COUNTERS(ctypes.Structure):
@@ -76,7 +92,97 @@ def get_process_working_set_mb() -> float:
     return 0.0
 
 
-def clean_pc_environment() -> Dict[str, Any]:
+def trim_process_tree_working_sets(include_webengine: bool = False) -> int:
+    """Safely trims Windows working sets for the current process and non-WebEngine children (or all children if include_webengine=True)."""
+    trimmed = 0
+    kernel32, psapi = _setup_win32_memory_apis()
+    try:
+        gc.collect()
+    except Exception:
+        pass
+
+    my_pid = os.getpid()
+    if not include_webengine:
+        try:
+            if psapi.EmptyWorkingSet(kernel32.GetCurrentProcess()):
+                trimmed += 1
+        except Exception:
+            pass
+        return trimmed
+
+    target_pids = {my_pid}
+
+    # Enumerate child processes via Toolhelp32 so spawned QtWebEngineProcess renderers are trimmed only when requested
+    TH32CS_SNAPPROCESS = 0x00000002
+    MAX_PATH = 260
+
+    class PROCESSENTRY32W(ctypes.Structure):
+        _fields_ = [
+            ("dwSize", wintypes.DWORD),
+            ("cntUsage", wintypes.DWORD),
+            ("th32ProcessID", wintypes.DWORD),
+            ("th32DefaultHeapID", ctypes.c_void_p),
+            ("th32ModuleID", wintypes.DWORD),
+            ("cntThreads", wintypes.DWORD),
+            ("th32ParentProcessID", wintypes.DWORD),
+            ("pcPriClassBase", ctypes.c_long),
+            ("dwFlags", wintypes.DWORD),
+            ("szExeFile", ctypes.c_wchar * MAX_PATH),
+        ]
+
+    snap = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+    procs: list[tuple[int, int, str]] = []
+    exe_by_pid: dict[int, str] = {}
+    if snap and snap != wintypes.HANDLE(-1).value:
+        try:
+            entry = PROCESSENTRY32W()
+            entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+            if kernel32.Process32FirstW(snap, ctypes.byref(entry)):
+                while True:
+                    pid = int(entry.th32ProcessID)
+                    ppid = int(entry.th32ParentProcessID)
+                    exe_name = str(entry.szExeFile).lower()
+                    procs.append((pid, ppid, exe_name))
+                    exe_by_pid[pid] = exe_name
+                    if not kernel32.Process32NextW(snap, ctypes.byref(entry)):
+                        break
+        finally:
+            kernel32.CloseHandle(snap)
+
+    # Transitive closure handles processes appearing out of parent-child order
+    expanded = True
+    while expanded:
+        expanded = False
+        for pid, ppid, _exe in procs:
+            if ppid in target_pids and pid not in target_pids:
+                target_pids.add(pid)
+                expanded = True
+
+    PROCESS_QUERY_INFORMATION = 0x0400
+    PROCESS_SET_QUOTA = 0x0100
+    for pid in target_pids:
+        if pid == my_pid:
+            try:
+                if psapi.EmptyWorkingSet(kernel32.GetCurrentProcess()):
+                    trimmed += 1
+            except Exception:
+                pass
+        else:
+            if not include_webengine and exe_by_pid.get(pid, "") == "qtwebengineprocess.exe":
+                continue
+            h_child = kernel32.OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_SET_QUOTA, False, pid)
+            if h_child:
+                try:
+                    if psapi.EmptyWorkingSet(h_child):
+                        trimmed += 1
+                except Exception:
+                    pass
+                finally:
+                    kernel32.CloseHandle(h_child)
+    return trimmed
+
+
+def clean_pc_environment(include_webengine: bool = False) -> Dict[str, Any]:
     """
     Performs safe, effective memory working set optimization and cache cleanup.
     Returns details on freed MB, RAM load %, and status.
@@ -84,17 +190,8 @@ def clean_pc_environment() -> Dict[str, Any]:
     before_mem = get_system_memory_info()
     ws_before = get_process_working_set_mb()
 
-    # 1. Python GC cycle
-    gc.collect()
-
-    # 2. Windows EmptyWorkingSet on current process
-    kernel32 = ctypes.windll.kernel32
-    psapi = ctypes.windll.psapi
-    h_proc = kernel32.GetCurrentProcess()
-    try:
-        psapi.EmptyWorkingSet(h_proc)
-    except Exception:
-        pass
+    # 1. Python GC cycle + Windows EmptyWorkingSet (skips QtWebEngineProcess renderers unless requested)
+    trim_process_tree_working_sets(include_webengine=include_webengine)
 
     # 3. Inspect Temp Directory
     temp_dir = Path(os.environ.get("TEMP", r"C:\Windows\Temp"))
