@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Workday Cairn 3D</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: transparent;
+    user-select: none;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "/vendor/three/three.module.js"
+  }
+}
+</script>
+</head>
+<body>
+<script>
+  // Queue early Python push calls arriving before the async ES module finishes booting.
+  window.__PENDING_CAIRN_STATE__ = null;
+  window.__PENDING_RENDER_SUSPEND__ = null;
+  window.setCairnState = (p) => { window.__PENDING_CAIRN_STATE__ = p; return null; };
+  window.setRenderSuspended = (f) => { window.__PENDING_RENDER_SUSPEND__ = Boolean(f); return Boolean(f); };
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { createCairn3DSubsystem } from './cairn_3d_manager.js';
+
+const renderer = new THREE.WebGLRenderer({
+  antialias: true,
+  alpha: true,
+  powerPreference: 'low-power',
+  preserveDrawingBuffer: false,
+  stencil: false,
+});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.00;
+renderer.setClearColor(0x000000, 0);
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(29, Math.max(1, window.innerWidth) / Math.max(1, window.innerHeight), 0.1, 30);
+camera.position.set(0, 1.55, 5.15);
+camera.lookAt(0, 1.05, 0);
+
+// Warm sunlit jewelry studio lighting (bright warm ground bounce prevents dark undersides)
+const hemi = new THREE.HemisphereLight(0xfffaf2, 0xebe1d6, 0.68);
+scene.add(hemi);
+const key = new THREE.DirectionalLight(0xfff9f0, 1.26);
+key.position.set(2.4, 4.4, 3.6);
+scene.add(key);
+const fill = new THREE.DirectionalLight(0xdbeafe, 0.46);
+fill.position.set(-2.8, 2.0, 2.2);
+scene.add(fill);
+const bounce = new THREE.DirectionalLight(0xfff4e2, 0.42);
+bounce.position.set(0.0, -1.6, 3.0);
+scene.add(bounce);
+const rim = new THREE.DirectionalLight(0xfef3c7, 0.65);
+rim.position.set(0.2, 3.0, -3.2);
+scene.add(rim);
+
+const cairnSys = createCairn3DSubsystem({ THREE, renderer, scene });
+cairnSys.ensureStudioEnvMap();
+
+let renderSuspended = false;
+let burstUntilMs = 0;
+let lastFrameMs = 0;
+let elapsedSec = 0;
+let renderedFrames = 0;
+let rafId = 0;
+let sleepTimerId = 0;
+const _fitBox = new THREE.Box3();
+const _fitSize = new THREE.Vector3();
+const _fitCenter = new THREE.Vector3();
+
+function fitCameraToCairn() {
+  const root = cairnSys.getRoot();
+  _fitBox.setFromObject(root);
+  if (_fitBox.isEmpty()) return;
+  _fitBox.getSize(_fitSize);
+  _fitBox.getCenter(_fitCenter);
+  const maxDim = Math.max(_fitSize.x * 1.15, _fitSize.y * 1.05, 1.35);
+  const fovRad = THREE.MathUtils.degToRad(camera.fov);
+  const dist = (maxDim / (2 * Math.tan(fovRad / 2))) * 1.32;
+  camera.position.set(0, _fitCenter.y + _fitSize.y * 0.18, dist);
+  camera.lookAt(0, _fitCenter.y - 0.04, 0);
+}
+
+function getCairnTargetFps(nowMs = performance.now()) {
+  if (renderSuspended || document.hidden) return 0;
+  if (nowMs < burstUntilMs) return 60;
+  if (typeof cairnSys.hasActiveMotion === 'function' && !cairnSys.hasActiveMotion()) return 0;
+  return 12;
+}
+
+function stopLoop() {
+  if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+  if (sleepTimerId) { clearTimeout(sleepTimerId); sleepTimerId = 0; }
+}
+
+function scheduleNextTick(nowMs = performance.now()) {
+  const targetFps = getCairnTargetFps(nowMs);
+  if (targetFps <= 0) {
+    stopLoop();
+    return;
+  }
+  if (targetFps >= 55) {
+    if (sleepTimerId) { clearTimeout(sleepTimerId); sleepTimerId = 0; }
+    if (!rafId) rafId = requestAnimationFrame(animate);
+    return;
+  }
+  const intervalMs = 1000 / targetFps;
+  const elapsedSinceLast = lastFrameMs > 0 ? (nowMs - lastFrameMs) : intervalMs;
+  const waitMs = Math.max(0, Math.floor(intervalMs - elapsedSinceLast - 4));
+  if (waitMs >= 10) {
+    if (!sleepTimerId && !rafId) {
+      sleepTimerId = setTimeout(() => {
+        sleepTimerId = 0;
+        if (!renderSuspended && !document.hidden && !rafId) {
+          rafId = requestAnimationFrame(animate);
+        }
+      }, waitMs);
+    }
+  } else if (!rafId) {
+    rafId = requestAnimationFrame(animate);
+  }
+}
+
+window.setCairnState = (payload) => {
+  const diag = cairnSys.setCairnState(payload || {});
+  fitCameraToCairn();
+  if (payload && payload.animate_drop) {
+    burstUntilMs = performance.now() + 1600;
+  }
+  renderer.render(scene, camera);
+  if (!renderSuspended && !document.hidden) {
+    stopLoop();
+    lastFrameMs = performance.now();
+    scheduleNextTick(lastFrameMs);
+  }
+  return diag;
+};
+
+window.setRenderSuspended = (flag) => {
+  renderSuspended = Boolean(flag);
+  if (renderSuspended) {
+    stopLoop();
+  } else {
+    lastFrameMs = 0;
+    renderer.render(scene, camera);
+    scheduleNextTick(performance.now());
+  }
+  return renderSuspended;
+};
+
+window.feedAquariumFish = () => {
+  burstUntilMs = performance.now() + 3000;
+  const res = cairnSys.feedFish();
+  renderer.render(scene, camera);
+  if (!renderSuspended && !document.hidden) {
+    stopLoop();
+    lastFrameMs = performance.now();
+    scheduleNextTick(lastFrameMs);
+  }
+  return res;
+};
+
+window.getCairnDiagnostics = () => ({
+  ...cairnSys.getDiagnostics(),
+  renderSuspended,
+  renderedFrames,
+  rafRunning: rafId !== 0 || sleepTimerId !== 0,
+  targetFps: getCairnTargetFps(),
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    stopLoop();
+  } else if (!renderSuspended) {
+    lastFrameMs = 0;
+    scheduleNextTick(performance.now());
+  }
+});
+
+window.addEventListener('resize', () => {
+  const w = Math.max(1, window.innerWidth);
+  const h = Math.max(1, window.innerHeight);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+  renderer.setSize(w, h);
+  renderer.render(scene, camera);
+});
+
+// Apply queued state from Python if it arrived during module load; otherwise default 1-stone preview
+const initialPayload = window.__PENDING_CAIRN_STATE__ || {
+  layers: [{ palette_idx: 0 }],
+  stones_placed: 1,
+  target_stones: 90,
+  completed_today: false,
+};
+window.__PENDING_CAIRN_STATE__ = null;
+cairnSys.setCairnState(initialPayload);
+if (window.__PENDING_RENDER_SUSPEND__ !== null) {
+  renderSuspended = Boolean(window.__PENDING_RENDER_SUSPEND__);
+  window.__PENDING_RENDER_SUSPEND__ = null;
+}
+fitCameraToCairn();
+renderer.render(scene, camera);
+window.__CAIRN_READY__ = true;
+
+function animate(nowMs) {
+  rafId = 0;
+  if (renderSuspended || document.hidden) {
+    stopLoop();
+    return;
+  }
+  const targetFps = getCairnTargetFps(nowMs);
+  if (targetFps <= 0) {
+    stopLoop();
+    return;
+  }
+  const interval = 1000 / targetFps;
+  if (lastFrameMs && (nowMs - lastFrameMs) < (interval - 1.5)) {
+    scheduleNextTick(nowMs);
+    return;
+  }
+  const dt = lastFrameMs ? Math.min(0.1, (nowMs - lastFrameMs) / 1000) : 0.033;
+  lastFrameMs = nowMs;
+  elapsedSec += dt;
+  cairnSys.update(elapsedSec, dt);
+  renderer.render(scene, camera);
+  renderedFrames += 1;
+  scheduleNextTick(nowMs);
+}
+scheduleNextTick(performance.now());
+</script>
+</body>
+</html>

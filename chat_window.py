@@ -59,7 +59,7 @@ GEMINI_APP_URL = "https://gemini.google.com/app"
 QUICK_PROMPTS = [
     "오늘 일정과 메일 요약해줘",
     "바탕화면 전방위 모험 떠나기",
-    "디펜스 웨이브 지금 출격!",
+    "창 위에 사뿐히 올라가 앉기!",
     "바탕화면 광맥 채굴하러 가자",
     "스파이더 뽕뽕이 출동!",
     "피곤한데 잠깐 쉴까? 슈퍼맨 비행!",
@@ -427,6 +427,18 @@ class FloatingChatWindow(QWidget):
             name = getattr(owner_pet, "char_display_name", "") or "미니펫"
             icon = "🎄" if getattr(owner_pet, "char_id", "") == "tree" else "🦄"
             self._owner_badge.setText(f"{icon} {name}")
+        self.refresh_persona_badge()
+
+    def refresh_persona_badge(self) -> None:
+        if not hasattr(self, "_persona_badge"):
+            return
+        try:
+            from pet_interactive_ai import PERSONA_PROFILES, resolve_pet_personality
+            pkey = resolve_pet_personality(self._owner_pet) if self._owner_pet is not None else "balanced"
+            prof = PERSONA_PROFILES.get(pkey, PERSONA_PROFILES["balanced"])
+            self._persona_badge.setText(f"{prof['icon']} {prof['label']}")
+        except Exception:
+            self._persona_badge.setText("🌱 균형 동반자")
 
     # ------------------------------------------------------------------
     # UI Construction
@@ -448,6 +460,14 @@ class FloatingChatWindow(QWidget):
             "border-radius: 11px; padding: 3px 10px;"
         )
         header.addWidget(self._owner_badge)
+
+        self._persona_badge = QLabel("🌱 균형 잡힌 동반자")
+        self._persona_badge.setStyleSheet(
+            "color: #38bdf8; font-family: 'Pretendard'; font-size: 11.5px; font-weight: 700; "
+            "background: #0f172a; border: 1px solid #334155; "
+            "border-radius: 10px; padding: 3px 9px;"
+        )
+        header.addWidget(self._persona_badge)
 
         self._tab_local_btn = QPushButton("🤖 Raon AI")
         self._tab_gemini_btn = QPushButton("✨ Gemini 웹")
@@ -680,8 +700,8 @@ class FloatingChatWindow(QWidget):
         qbar.setSpacing(4)
 
         btn_specs = [
-            ("🏰 사령부", self.rpg_hub_requested.emit),
-            ("🎒 가방", self.bag_requested.emit),
+            ("🌿 쉼터", self.rpg_hub_requested.emit),
+            ("🦊 도감", self.bag_requested.emit),
             ("📧 메일", self.mail_requested.emit),
             ("⏰ 알람", self.alarm_requested.emit),
             ("🧹 청소", self.cleanup_requested.emit),
@@ -952,6 +972,8 @@ class FloatingChatWindow(QWidget):
     ) -> None:
         if owner_pet is not None:
             self.set_owner_pet(owner_pet)
+        else:
+            self.refresh_persona_badge()
         self._position_beside_pet(pet_geo)
         self.show()
         self.raise_()

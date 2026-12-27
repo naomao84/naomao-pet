@@ -40,6 +40,7 @@ class AlarmWebEnginePage(QWebEnginePage):
 
 class Visual3DAlarmDialog(QDialog):
     snooze_clicked = pyqtSignal(str)  # label
+    acknowledged = pyqtSignal(str, str)  # alarm_id, label
 
     def __init__(
         self,
@@ -47,11 +48,14 @@ class Visual3DAlarmDialog(QDialog):
         label: str = "알람 시간이에요!",
         time_str: str = "",
         parent: Optional[QWidget] = None,
+        alarm_id: str = "",
     ) -> None:
         super().__init__(parent)
+        self.alarm_id = str(alarm_id or "")
         self.label = label
         self.time_str = time_str
         self.asset_server_port = asset_server_port
+        self._acknowledged_emitted = False
 
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
@@ -129,6 +133,9 @@ class Visual3DAlarmDialog(QDialog):
             super().keyPressEvent(event)
 
     def dismiss(self) -> None:
+        if not self._acknowledged_emitted:
+            self._acknowledged_emitted = True
+            self.acknowledged.emit(self.alarm_id, self.label)
         self.close()
 
     def snooze(self) -> None:

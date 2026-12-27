@@ -25,7 +25,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from PyQt6.QtCore import QObject, QThread, pyqtSignal
+from PyQt6.QtCore import QObject, QThread, QTimer, pyqtSignal
 
 # Optional pywin32 COM import
 try:
@@ -236,6 +236,10 @@ class OutlookCOMWorker(QThread):
         self.limit = limit
 
     def run(self) -> None:
+        if os.environ.get("MINIPET_DISABLE_LIVE_OUTLOOK_COM") == "1":
+            items = self._get_fallback_emails()
+            self.fetch_completed.emit(items, False, "오프라인 캐시 모드 (COM 비활성화)")
+            return
         if not _HAS_PYWIN32:
             items = self._get_fallback_emails()
             self.fetch_completed.emit(items, False, "pywin32 라이브러리 미설치 (오프라인 모드)")
@@ -247,7 +251,7 @@ class OutlookCOMWorker(QThread):
         def _com_worker() -> None:
             pythoncom.CoInitialize()
             try:
-                ol = win32com.client.Dispatch("Outlook.Application")
+                ol = win32com.client.GetActiveObject("Outlook.Application")
                 ns = ol.GetNamespace("MAPI")
                 # Try getting inbox without popping modal login
                 inbox = ns.GetDefaultFolder(6)  # olFolderInbox = 6
@@ -358,6 +362,9 @@ class OutlookAIAssistantService(QObject):
     summary_ready = pyqtSignal(str, str, list)  # (item_id, summary_text, action_items)
     reply_draft_ready = pyqtSignal(str, str)     # (item_id, reply_text)
     calendar_registered = pyqtSignal(str, str)   # (item_id, result_message)
+    meeting_started = pyqtSignal(dict)
+    meeting_finished = pyqtSignal(dict)
+    _calendar_meeting_polled = pyqtSignal(str)
 
     def __init__(self, parent: Optional[QObject] = None) -> None:
         super().__init__(parent)
@@ -365,6 +372,89 @@ class OutlookAIAssistantService(QObject):
         self._is_live_com = False
         self._last_status = "초기화 대기 중"
         self._active_fetcher: Optional[OutlookCOMWorker] = None
+        self._active_meeting: Optional[dict[str, Any]] = None
+        self._meeting_poll_timer = QTimer(self)
+        self._meeting_poll_timer.setInterval(60_000)
+        self._meeting_poll_timer.timeout.connect(self.poll_live_calendar_meeting)
+        self._calendar_meeting_polled.connect(self._apply_calendar_poll_result)
+        if _HAS_PYWIN32 and os.environ.get("MINIPET_DISABLE_LIVE_OUTLOOK_COM") != "1":
+            self._meeting_poll_timer.start()
+
+    def is_meeting_active(self) -> bool:
+        return self._active_meeting is not None
+
+    def start_meeting_session(
+        self,
+        title: str = "집중 회의",
+        duration_min: int = 30,
+        source: str = "manual",
+    ) -> dict[str, Any]:
+        if self._active_meeting is not None:
+            return dict(self._active_meeting)
+        info = {
+            "title": str(title or "집중 회의"),
+            "started_at": time.time(),
+            "planned_min": max(1, int(duration_min)),
+            "source": str(source or "manual"),
+        }
+        self._active_meeting = info
+        self.meeting_started.emit(dict(info))
+        return dict(info)
+
+    def finish_meeting_session(self, reason: str = "completed") -> Optional[dict[str, Any]]:
+        if self._active_meeting is None:
+            return None
+        info = dict(self._active_meeting)
+        self._active_meeting = None
+        elapsed_min = max(1, int(round((time.time() - float(info.get("started_at", time.time()))) / 60.0)))
+        info["elapsed_min"] = elapsed_min
+        info["reason"] = str(reason or "completed")
+        self.meeting_finished.emit(info)
+        return info
+
+    def poll_live_calendar_meeting(self) -> None:
+        """Best-effort, non-blocking check for active Outlook calendar meetings (no modal/spawn)."""
+        if not _HAS_PYWIN32 or os.environ.get("MINIPET_DISABLE_LIVE_OUTLOOK_COM") == "1":
+            return
+
+        def _worker() -> None:
+            found_title = ""
+            pythoncom.CoInitialize()
+            try:
+                ol = win32com.client.GetActiveObject("Outlook.Application")
+                ns = ol.GetNamespace("MAPI")
+                cal = ns.GetDefaultFolder(9)  # olFolderCalendar = 9
+                items = cal.Items
+                items.IncludeRecurrences = True
+                items.Sort("[Start]")
+                now_dt = datetime.now()
+                win_start = (now_dt - timedelta(minutes=120)).strftime("%m/%d/%Y %H:%M %p")
+                win_end = (now_dt + timedelta(minutes=15)).strftime("%m/%d/%Y %H:%M %p")
+                restricted = items.Restrict(f"[Start] <= '{win_end}' AND [End] >= '{win_start}'")
+                for appt in restricted:
+                    try:
+                        subj = str(getattr(appt, "Subject", "") or "회의")
+                        st_ts = getattr(appt, "Start", None)
+                        en_ts = getattr(appt, "End", None)
+                        if st_ts and en_ts and st_ts.timestamp() <= time.time() <= en_ts.timestamp():
+                            found_title = subj
+                            break
+                    except Exception:
+                        continue
+            except Exception:
+                found_title = ""
+            finally:
+                pythoncom.CoUninitialize()
+
+            self._calendar_meeting_polled.emit(found_title)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _apply_calendar_poll_result(self, found_title: str) -> None:
+        if found_title and self._active_meeting is None:
+            self.start_meeting_session(title=found_title, source="outlook_calendar")
+        elif not found_title and self._active_meeting is not None and self._active_meeting.get("source") == "outlook_calendar":
+            self.finish_meeting_session(reason="calendar_ended")
 
     @property
     def is_connected(self) -> bool:

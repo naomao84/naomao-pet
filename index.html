@@ -82,10 +82,6 @@
       box-shadow: 0 8px 24px rgba(2, 6, 23, 0.55);
     }
 
-    #status-badge.combat-mode {
-      bottom: 116px;
-    }
-
     #status-badge.visible {
       opacity: 1;
     }
@@ -108,6 +104,7 @@
     import * as THREE from 'three';
     import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
     import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+    import { createCampPropsSubsystem } from './camp_props_manager.js';
 
     window.emitPpongSync = function emitPpongSync(payload) {
       try {
@@ -124,12 +121,17 @@
     const renderer = new THREE.WebGLRenderer({
       alpha: true,
       antialias: true,
-      powerPreference: 'high-performance',
+      powerPreference: 'low-power',
       premultipliedAlpha: true,
-      preserveDrawingBuffer: false
+      preserveDrawingBuffer: false,
+      stencil: false
     });
     renderer.setClearColor(0x000000, 0);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    const initViewportW = Math.max(1, window.innerWidth);
+    const initPixelRatio = initViewportW > 600
+      ? 1.0
+      : Math.min(window.devicePixelRatio || 1, 1.25);
+    renderer.setPixelRatio(initPixelRatio);
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -708,7 +710,6 @@
 
     function spawnMeadowTrailPatch(worldX, worldY, worldZ) {
       if (!stepDetector.trailEnabled) return;
-      if (worldRpgSys && worldRpgSys.isCombatActive()) return;
       let mesh = meadowTrailPool.pop();
       if (!mesh) {
         if (meadowTrailPatches.length >= MEADOW_TRAIL_POOL_SIZE) {
@@ -812,7 +813,6 @@
 
     function spawnGrassTuftBurst(worldX, worldY, worldZ, count = 4) {
       if (!stepDetector.trailEnabled) return;
-      if (worldRpgSys && worldRpgSys.isCombatActive()) return;
       const sc = Math.max(0.10, stageGroup ? stageGroup.scale.x : 0.10);
       const tuftMult = Math.max(0.38, Math.min(0.82, 0.26 + Math.sqrt(sc) * 0.42));
       for (let i = 0; i < count; i++) {
@@ -1195,10 +1195,12 @@
     windowHeistGroup.add(winPane);
 
     // Glowing border outline
+    const _winPlaneEdgeSrc = new THREE.PlaneGeometry(0.85, 0.58);
     const winBorder = new THREE.LineSegments(
-      new THREE.EdgesGeometry(new THREE.PlaneGeometry(0.85, 0.58)),
+      new THREE.EdgesGeometry(_winPlaneEdgeSrc),
       new THREE.LineBasicMaterial({ color: 0x38bdf8, linewidth: 3 })
     );
+    _winPlaneEdgeSrc.dispose();
     windowHeistGroup.add(winBorder);
     // Added to stageGroup after stageGroup initialization (line ~1708)
 
@@ -1380,6 +1382,8 @@
 
       mc.update();
       const usedPos = mc.positionArray.slice(0, mc.count * 3);
+      if (mc.geometry) mc.geometry.dispose();
+      if (mc.material) mc.material.dispose();
       const rawGeo = new THREE.BufferGeometry();
       rawGeo.setAttribute('position', new THREE.BufferAttribute(usedPos, 3));
 
@@ -2116,7 +2120,7 @@
     characterPivot.add(stolenPointerMesh);
     characterPivot.add(stolenFolderMesh);
 
-    // Secondary in-arena Partner 3D Rig (hidden in PEACE mode; active co-op ally during Defense!)
+    // Secondary partner 3D Rig (reserved for ambient companion co-presence)
     const URL_PARAMS = new URLSearchParams(window.location.search);
     const CHAR_ID = (URL_PARAMS.get('char') || 'ppong').toLowerCase();
     window.CHAR_ID = CHAR_ID;
@@ -5991,6 +5995,9 @@
         }
         currentAction = nextAction;
         currentActionName = targetName;
+        if (targetName !== 'Idle' && targetName !== 'Sit' && typeof wakeRenderLoopIfSleeping === 'function') {
+          wakeRenderLoopIfSleeping();
+        }
       }
 
       if (LOOPING_ACTIONS.has(targetName) && targetName !== 'Idle' && targetName !== 'Walk' && targetName !== 'Run') {
@@ -6075,13 +6082,10 @@
     function setScaleFactor(scale = 0.20) {
       userScaleFactor = Math.max(0.10, Math.min(2.5, Number(scale) || 0.20));
       lastHeadAnchorEmitMs = 0;
-      const inCombat = Boolean(worldRpgSys && worldRpgSys.isCombatActive());
-      if (!inCombat) {
-        const eff = userScaleFactor * actionZoomMult;
-        stageGroup.scale.setScalar(eff);
-        shadowPlane.scale.setScalar(eff);
-        if (meadowStripMesh) meadowStripMesh.scale.setScalar(Math.max(0.32, eff));
-      }
+      const eff = userScaleFactor * actionZoomMult;
+      stageGroup.scale.setScalar(eff);
+      shadowPlane.scale.setScalar(eff);
+      if (meadowStripMesh) meadowStripMesh.scale.setScalar(Math.max(0.32, eff));
     }
 
     function setMeadowTrailEnabled(enabled = true) {
@@ -6208,18 +6212,1003 @@
     window.getCurrentActionName = () => currentActionName;
     window.isSceneReady = () => Boolean(mixer && currentAction);
 
-    // True On-Demand Lazy Loading for Solo Play & World RPG Subsystems (zero startup overhead)
-    let worldRpgSys = null;
+    // True On-Demand Lazy Loading for Solo Play & 14-GLB Visitor Subsystem (zero startup overhead)
     let GLTFLoaderRef = null;
     let DRACOLoaderRef = null;
-    let SkeletonUtilsRef = null;
     let soloPlayPromise = null;
-    let worldRpgPromise = null;
     let pendingSoloSkillXP = null;
     let pendingRpgState = null;
     let pendingWorldviewTheme = null;
-    let pendingWeaponType = null;
     let pendingTypingStats = null;
+    let disposedResourceCount = 0;
+
+    function disposeSceneObject(obj) {
+      if (!obj) return;
+      obj.traverse((node) => {
+        if (node.geometry && !(node.geometry.userData && node.geometry.userData.shared)) {
+          node.geometry.dispose();
+          disposedResourceCount += 1;
+        }
+        if (node.material) {
+          const mats = Array.isArray(node.material) ? node.material : [node.material];
+          for (let i = 0; i < mats.length; i++) {
+            const m = mats[i];
+            if (!m || (m.userData && m.userData.shared)) continue;
+            const texKeys = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap', 'alphaMap', 'bumpMap'];
+            for (let k = 0; k < texKeys.length; k++) {
+              const t = m[texKeys[k]];
+              if (t && typeof t.dispose === 'function' && !(t.userData && t.userData.shared)) {
+                t.dispose();
+                disposedResourceCount += 1;
+              }
+            }
+            if (typeof m.dispose === 'function') {
+              m.dispose();
+              disposedResourceCount += 1;
+            }
+          }
+        }
+      });
+    }
+
+    function capModelTextures(rootObj, maxDim = 1024) {
+      if (!rootObj) return;
+      rootObj.traverse((node) => {
+        if (!node.material) return;
+        const mats = Array.isArray(node.material) ? node.material : [node.material];
+        mats.forEach((m) => {
+          if (!m) return;
+          ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap'].forEach((k) => {
+            const tex = m[k];
+            if (!tex || !tex.image) return;
+            const iw = tex.image.width || 0;
+            const ih = tex.image.height || 0;
+            if (iw > maxDim || ih > maxDim) {
+              const scale = maxDim / Math.max(iw, ih);
+              const cv = document.createElement('canvas');
+              cv.width = Math.max(64, Math.round(iw * scale));
+              cv.height = Math.max(64, Math.round(ih * scale));
+              const ctx2d = cv.getContext('2d');
+              if (ctx2d) {
+                ctx2d.drawImage(tex.image, 0, 0, cv.width, cv.height);
+                tex.image = cv;
+                tex.needsUpdate = true;
+              }
+            }
+          });
+        });
+      });
+    }
+
+    // Wearable 3D Hats, Shiny Variant Cache, 24-Slot Gacha VFX Pool & Diorama Subsystem
+    let equippedHatKey = 'none';
+    let equippedHatVariant = 'normal';
+    let equippedHatGroup = null;
+    let pendingUnlockedSoloActions = null;
+    const campPropsGroup = new THREE.Group();
+    campPropsGroup.name = 'AmbientCampProps';
+    stageGroup.add(campPropsGroup);
+    let activeCampProps = [];
+    let dioramaSys = null;
+    let dioramaPromise = null;
+    let pendingDioramaState = null;
+    let pendingPersonalityKey = 'balanced';
+
+    // Shared Geometry / Texture / Shiny Variant Material Caches (zero heap growth)
+    const SHARED_GEO_CACHE = new Map();
+    const SHARED_TEX_CACHE = new Map();
+    const SHINY_MAT_CACHE = new Map();
+    const SPARKLE_SPRITE_MAT_CACHE = new Map();
+    const SHINY_VARIANT_IDS = ['pastel_prism', 'midnight_neon', 'champagne_gold'];
+
+    function getSharedGeo(key, factoryFn) {
+      if (SHARED_GEO_CACHE.has(key)) return SHARED_GEO_CACHE.get(key);
+      const geo = factoryFn();
+      if (geo) {
+        geo.userData = geo.userData || {};
+        geo.userData.shared = true;
+        SHARED_GEO_CACHE.set(key, geo);
+      }
+      return geo;
+    }
+
+    function getSharedCanvasTex(key, size, drawFn, repeatX = 1, repeatY = 1) {
+      if (SHARED_TEX_CACHE.has(key)) return SHARED_TEX_CACHE.get(key);
+      if (typeof document === 'undefined') return null;
+      const cv = document.createElement('canvas');
+      cv.width = size;
+      cv.height = size;
+      const ctx2d = cv.getContext('2d');
+      if (ctx2d) drawFn(ctx2d, size);
+      const tex = new THREE.CanvasTexture(cv);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      if (repeatX !== 1 || repeatY !== 1) {
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.repeat.set(repeatX, repeatY);
+      }
+      tex.userData = { shared: true, cacheKey: key };
+      tex.needsUpdate = true;
+      SHARED_TEX_CACHE.set(key, tex);
+      return tex;
+    }
+
+    function getShinyVariantMaterial(variantKey) {
+      const vk = String(variantKey || 'normal');
+      if (!SHINY_VARIANT_IDS.includes(vk)) return null;
+      if (SHINY_MAT_CACHE.has(vk)) return SHINY_MAT_CACHE.get(vk);
+      let mat = null;
+      if (vk === 'pastel_prism') {
+        const tex = getSharedCanvasTex('variant_pastel_prism', 128, (c, s) => {
+          const g = c.createLinearGradient(0, 0, s, s);
+          g.addColorStop(0.0, '#fbcfe8');
+          g.addColorStop(0.25, '#fef08a');
+          g.addColorStop(0.50, '#a7f3d0');
+          g.addColorStop(0.75, '#bae6fd');
+          g.addColorStop(1.0, '#ddd6fe');
+          c.fillStyle = g;
+          c.fillRect(0, 0, s, s);
+        });
+        mat = new THREE.MeshPhysicalMaterial({
+          color: 0xffffff,
+          map: tex,
+          roughness: 0.22,
+          metalness: 0.15,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.15,
+          iridescence: 0.85,
+          iridescenceIOR: 1.3,
+          emissive: 0x3b2a54,
+          emissiveIntensity: 0.18,
+        });
+      } else if (vk === 'midnight_neon') {
+        const tex = getSharedCanvasTex('variant_midnight_neon', 128, (c, s) => {
+          c.fillStyle = '#0f172a';
+          c.fillRect(0, 0, s, s);
+          c.strokeStyle = '#38bdf8';
+          c.lineWidth = 3;
+          for (let i = 12; i < s; i += 24) {
+            c.beginPath();
+            c.moveTo(0, i);
+            c.lineTo(s, i);
+            c.stroke();
+          }
+          c.strokeStyle = '#a78bfa';
+          c.lineWidth = 2;
+          for (let i = 16; i < s; i += 32) {
+            c.beginPath();
+            c.moveTo(i, 0);
+            c.lineTo(i, s);
+            c.stroke();
+          }
+        });
+        mat = new THREE.MeshStandardMaterial({
+          color: 0x0f172a,
+          map: tex,
+          roughness: 0.25,
+          metalness: 0.55,
+          emissive: 0x38bdf8,
+          emissiveIntensity: 0.9,
+        });
+      } else if (vk === 'champagne_gold') {
+        mat = new THREE.MeshPhysicalMaterial({
+          color: 0xffe28f,
+          roughness: 0.18,
+          metalness: 0.85,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.12,
+          emissive: 0x854d0e,
+          emissiveIntensity: 0.24,
+        });
+      }
+      if (mat) {
+        mat.userData = { shared: true, variantKey: vk };
+        SHINY_MAT_CACHE.set(vk, mat);
+      }
+      return mat;
+    }
+
+    function getOrbitSparkleSpriteMat(variantKey) {
+      const vk = String(variantKey || 'pastel_prism');
+      if (SPARKLE_SPRITE_MAT_CACHE.has(vk)) return SPARKLE_SPRITE_MAT_CACHE.get(vk);
+      const tex = getSharedCanvasTex('orbit_sparkle_64', 64, (c, s) => {
+        const h = s / 2;
+        const g = c.createRadialGradient(h, h, 2, h, h, h);
+        g.addColorStop(0.0, 'rgba(255,255,255,1)');
+        g.addColorStop(0.35, 'rgba(255,250,210,0.85)');
+        g.addColorStop(1.0, 'rgba(255,255,255,0)');
+        c.fillStyle = g;
+        c.fillRect(0, 0, s, s);
+      });
+      const tintMap = { pastel_prism: 0xf9a8d4, midnight_neon: 0x38bdf8, champagne_gold: 0xffe28f };
+      const sm = new THREE.SpriteMaterial({
+        map: tex,
+        color: tintMap[vk] || 0xfef08a,
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false,
+      });
+      sm.userData = { shared: true, variantKey: vk };
+      SPARKLE_SPRITE_MAT_CACHE.set(vk, sm);
+      return sm;
+    }
+
+    function applyVariantFinish(group, variantKey) {
+      if (!group || !variantKey || variantKey === 'normal') return group;
+      const vMat = getShinyVariantMaterial(variantKey);
+      if (!vMat) return group;
+      group.traverse((node) => {
+        if (!node.isMesh || !node.material) return;
+        const m = Array.isArray(node.material) ? node.material[0] : node.material;
+        if (m && m.transparent && m.opacity < 0.72) return;
+        if (m && !(m.userData && m.userData.shared) && typeof m.dispose === 'function') {
+          m.dispose();
+        }
+        node.material = vMat;
+      });
+      const spGroup = new THREE.Group();
+      spGroup.userData.isVariantSparkles = true;
+      const spMat = getOrbitSparkleSpriteMat(variantKey);
+      for (let i = 0; i < 3; i++) {
+        const a = (i / 3) * Math.PI * 2;
+        const sp = new THREE.Sprite(spMat);
+        sp.scale.setScalar(0.065);
+        sp.position.set(Math.cos(a) * 0.24, 0.14 + (i % 2) * 0.06, Math.sin(a) * 0.24);
+        spGroup.add(sp);
+      }
+      group.add(spGroup);
+      group.userData = group.userData || {};
+      group.userData.variantKey = variantKey;
+      group.userData.variantSparkles = spGroup;
+      return group;
+    }
+
+    function buildHatMesh(hatKey, variantKey = 'normal') {
+      const g = new THREE.Group();
+      const animParts = {};
+      if (hatKey === 'leaf_sprout') {
+        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.018, 0.14, 8), new THREE.MeshStandardMaterial({ color: 0x4ade80, roughness: 0.6 }));
+        stem.position.y = 0.07;
+        const leafMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.55 });
+        const l1 = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 8), leafMat);
+        l1.scale.set(1.4, 0.4, 0.7);
+        l1.position.set(-0.05, 0.14, 0);
+        l1.rotation.z = 0.35;
+        const l2 = l1.clone();
+        l2.position.x = 0.05;
+        l2.rotation.z = -0.35;
+        g.add(stem, l1, l2);
+      } else if (hatKey === 'cozy_beret') {
+        const cap = new THREE.Mesh(new THREE.SphereGeometry(0.24, 16, 12), new THREE.MeshStandardMaterial({ color: 0xd96b43, roughness: 0.75 }));
+        cap.scale.set(1.15, 0.42, 1.15);
+        cap.position.set(0.02, 0.04, 0);
+        const nub = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.06, 6), new THREE.MeshStandardMaterial({ color: 0x9a3412, roughness: 0.8 }));
+        nub.position.set(0.02, 0.13, 0);
+        g.add(cap, nub);
+      } else if (hatKey === 'camping_cap') {
+        const dome = new THREE.Mesh(new THREE.SphereGeometry(0.22, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.65 }));
+        const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.02, 14, 1, false, -0.7, 1.4), new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.6 }));
+        brim.position.set(0, 0.01, 0.12);
+        g.add(dome, brim);
+      } else if (hatKey === 'golden_crown') {
+        const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.14, 0.11, 8, 1, true), new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.65, roughness: 0.25, side: THREE.DoubleSide }));
+        ring.position.y = 0.05;
+        const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.042), new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.4 }));
+        gem.position.set(0, 0.06, 0.15);
+        g.add(ring, gem);
+      } else if (hatKey === 'wizard_hat') {
+        const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.29, 0.025, 16), new THREE.MeshStandardMaterial({ color: 0x312e81, roughness: 0.7 }));
+        const cone = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.38, 14), new THREE.MeshStandardMaterial({ color: 0x4338ca, roughness: 0.65 }));
+        cone.position.y = 0.19;
+        const band = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.018, 8, 16), new THREE.MeshStandardMaterial({ color: 0xfde047, roughness: 0.4 }));
+        band.rotation.x = Math.PI / 2;
+        band.position.y = 0.03;
+        g.add(brim, cone, band);
+      } else if (hatKey === 'sakura_hairpin') {
+        const pinMat = new THREE.MeshStandardMaterial({ color: 0xf472b6, roughness: 0.5 });
+        for (let i = 0; i < 5; i++) {
+          const ang = (i / 5) * Math.PI * 2;
+          const petal = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 8), pinMat);
+          petal.scale.set(1.2, 0.35, 0.85);
+          petal.position.set(0.14 + Math.cos(ang) * 0.05, 0.05, 0.06 + Math.sin(ang) * 0.05);
+          g.add(petal);
+        }
+        const core = new THREE.Mesh(new THREE.SphereGeometry(0.024, 8, 8), new THREE.MeshStandardMaterial({ color: 0xfef08a, roughness: 0.4 }));
+        core.position.set(0.14, 0.06, 0.06);
+        g.add(core);
+      } else if (hatKey === 'cat_ears') {
+        const earMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6 });
+        const innerMat = new THREE.MeshStandardMaterial({ color: 0xfb7185, roughness: 0.5 });
+        for (const sx of [-1, 1]) {
+          const ear = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.17, 4), earMat);
+          ear.position.set(sx * 0.14, 0.09, 0);
+          ear.rotation.z = -sx * 0.22;
+          const inner = new THREE.Mesh(new THREE.ConeGeometry(0.048, 0.11, 4), innerMat);
+          inner.position.set(sx * 0.14, 0.085, 0.025);
+          inner.rotation.z = -sx * 0.22;
+          g.add(ear, inner);
+        }
+      } else if (hatKey === 'chef_toque') {
+        const band = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.16, 0.09, 14), new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.5 }));
+        band.position.y = 0.045;
+        const puff = new THREE.Mesh(new THREE.SphereGeometry(0.21, 14, 12), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.55 }));
+        puff.scale.set(1.05, 0.72, 1.05);
+        puff.position.y = 0.15;
+        g.add(band, puff);
+      } else if (hatKey === 'flower_wreath') {
+        const vine = new THREE.Mesh(new THREE.TorusGeometry(0.20, 0.018, 8, 18), new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.7 }));
+        vine.rotation.x = Math.PI / 2;
+        vine.position.y = 0.02;
+        g.add(vine);
+        const cols = [0xf472b6, 0xfacc15, 0x38bdf8, 0xfb7185, 0xc084fc, 0xfef08a];
+        for (let i = 0; i < 6; i++) {
+          const a = (i / 6) * Math.PI * 2;
+          const fl = new THREE.Mesh(new THREE.DodecahedronGeometry(0.036), new THREE.MeshStandardMaterial({ color: cols[i], roughness: 0.45 }));
+          fl.position.set(Math.cos(a) * 0.20, 0.035, Math.sin(a) * 0.20);
+          g.add(fl);
+        }
+      } else if (hatKey === 'star_antenna') {
+        const wire = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.012, 0.22, 8), new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.6, roughness: 0.3 }));
+        wire.position.y = 0.11;
+        const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.065), new THREE.MeshStandardMaterial({ color: 0xfde047, emissive: 0xf59e0b, emissiveIntensity: 0.65 }));
+        star.position.y = 0.24;
+        g.add(wire, star);
+      } else if (hatKey === 'astronaut_visor') {
+        const dome = new THREE.Mesh(new THREE.SphereGeometry(0.29, 16, 14), new THREE.MeshStandardMaterial({ color: 0x38bdf8, metalness: 0.35, roughness: 0.15, transparent: true, opacity: 0.42 }));
+        dome.position.y = -0.04;
+        const rim = new THREE.Mesh(new THREE.TorusGeometry(0.25, 0.022, 8, 20), new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.5, roughness: 0.3 }));
+        rim.rotation.x = Math.PI / 2;
+        rim.position.y = -0.14;
+        g.add(dome, rim);
+      } else if (hatKey === 'dragon_horns') {
+        const hornMat = new THREE.MeshStandardMaterial({ color: 0x10b981, emissive: 0x047857, emissiveIntensity: 0.35, roughness: 0.35 });
+        for (const sx of [-1, 1]) {
+          const h1 = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.22, 8), hornMat);
+          h1.position.set(sx * 0.15, 0.11, -0.02);
+          h1.rotation.z = -sx * 0.38;
+          h1.rotation.x = -0.18;
+          g.add(h1);
+        }
+      } else if (hatKey === 'aurora_halo') {
+        const halo = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.024, 10, 24), new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0x38bdf8, emissiveIntensity: 0.85, roughness: 0.2 }));
+        halo.rotation.x = Math.PI / 2;
+        halo.position.y = 0.22;
+        g.add(halo);
+        animParts.auraRing = halo;
+      } else if (hatKey === 'knit_beanie') {
+        const knitTex = getSharedCanvasTex('hat_knit_128', 128, (c, s) => {
+          c.fillStyle = '#e11d48';
+          c.fillRect(0, 0, s, s);
+          c.strokeStyle = '#fda4af';
+          c.lineWidth = 2;
+          for (let y = 4; y < s; y += 10) {
+            for (let x = 0; x < s; x += 12) {
+              c.beginPath();
+              c.moveTo(x, y);
+              c.lineTo(x + 6, y + 6);
+              c.lineTo(x + 12, y);
+              c.stroke();
+            }
+          }
+        }, 2, 2);
+        const dome = new THREE.Mesh(
+          getSharedGeo('hat_knit_dome', () => new THREE.SphereGeometry(0.22, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.58)),
+          new THREE.MeshStandardMaterial({ color: 0xfda4af, map: knitTex, roughness: 0.68 })
+        );
+        const cuff = new THREE.Mesh(
+          getSharedGeo('hat_knit_cuff', () => new THREE.TorusGeometry(0.205, 0.032, 5, 10)),
+          new THREE.MeshStandardMaterial({ color: 0xbe123c, roughness: 0.72 })
+        );
+        cuff.rotation.x = Math.PI / 2;
+        cuff.position.y = 0.02;
+        const pom = new THREE.Mesh(
+          getSharedGeo('hat_knit_pom', () => new THREE.IcosahedronGeometry(0.055, 0)),
+          new THREE.MeshStandardMaterial({ color: 0xfff1f2, roughness: 0.78 })
+        );
+        pom.position.y = 0.24;
+        g.add(dome, cuff, pom);
+      } else if (hatKey === 'paper_crown') {
+        const stripeTex = getSharedCanvasTex('hat_paper_stripe_128', 128, (c, s) => {
+          const cols = ['#fde68a', '#fbcfe8', '#bae6fd', '#bbf7d0'];
+          for (let i = 0; i < 8; i++) {
+            c.fillStyle = cols[i % cols.length];
+            c.fillRect(i * 16, 0, 16, s);
+          }
+        }, 2, 1);
+        const zigGeo = getSharedGeo('hat_paper_zig', () => {
+          const peaks = 6;
+          const rB = 0.165;
+          const rT = 0.185;
+          const verts = [];
+          for (let i = 0; i < peaks; i++) {
+            const a0 = (i / peaks) * Math.PI * 2;
+            const aMid = ((i + 0.5) / peaks) * Math.PI * 2;
+            const a1 = ((i + 1) / peaks) * Math.PI * 2;
+            const x0 = Math.cos(a0) * rB, z0 = Math.sin(a0) * rB;
+            const xm = Math.cos(aMid) * rT, zm = Math.sin(aMid) * rT;
+            const x1 = Math.cos(a1) * rB, z1 = Math.sin(a1) * rB;
+            verts.push(x0, 0.02, z0, x1, 0.02, z1, xm, 0.16, zm);
+          }
+          const bg = new THREE.BufferGeometry();
+          bg.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+          bg.computeVertexNormals();
+          return bg;
+        });
+        const crown = new THREE.Mesh(zigGeo, new THREE.MeshStandardMaterial({ color: 0xfef08a, map: stripeTex, roughness: 0.62, side: THREE.DoubleSide }));
+        const band = new THREE.Mesh(
+          getSharedGeo('hat_paper_band', () => new THREE.CylinderGeometry(0.168, 0.165, 0.032, 10, 1, true)),
+          new THREE.MeshStandardMaterial({ color: 0xf472b6, roughness: 0.6, side: THREE.DoubleSide })
+        );
+        band.position.y = 0.02;
+        const star = new THREE.Mesh(
+          getSharedGeo('hat_paper_star', () => new THREE.OctahedronGeometry(0.036, 0)),
+          new THREE.MeshStandardMaterial({ color: 0xfbbf24, emissive: 0xf59e0b, emissiveIntensity: 0.35, roughness: 0.45 })
+        );
+        star.position.set(0, 0.11, 0.18);
+        g.add(crown, band, star);
+      } else if (hatKey === 'bunny_hood') {
+        const hoodMat = new THREE.MeshStandardMaterial({ color: 0xfdf2f8, roughness: 0.65 });
+        const earMat = new THREE.MeshStandardMaterial({ color: 0xfbcfe8, roughness: 0.58 });
+        const hood = new THREE.Mesh(
+          getSharedGeo('hat_bunny_hood', () => new THREE.SphereGeometry(0.22, 10, 5, 0, Math.PI * 2, 0, Math.PI * 0.56)),
+          hoodMat
+        );
+        const earGeo = getSharedGeo('hat_bunny_ear', () => {
+          const curve = new THREE.CatmullRomCurve3([
+            new THREE.Vector3(0, 0, 0),
+            new THREE.Vector3(0.02, 0.14, 0.01),
+            new THREE.Vector3(0.06, 0.24, 0.07),
+          ]);
+          return new THREE.TubeGeometry(curve, 6, 0.036, 5, false);
+        });
+        const eL = new THREE.Mesh(earGeo, earMat);
+        eL.position.set(-0.11, 0.16, -0.01);
+        eL.scale.x = -1;
+        const eR = new THREE.Mesh(earGeo, earMat);
+        eR.position.set(0.11, 0.16, -0.01);
+        g.add(hood, eL, eR);
+        animParts.ears = [eL, eR];
+      } else if (hatKey === 'autumn_beret') {
+        const cap = new THREE.Mesh(
+          getSharedGeo('hat_autumn_cap', () => new THREE.SphereGeometry(0.23, 10, 6)),
+          new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.72 })
+        );
+        cap.scale.set(1.12, 0.42, 1.12);
+        cap.position.set(0.01, 0.04, 0);
+        const stem = new THREE.Mesh(
+          getSharedGeo('hat_autumn_stem', () => new THREE.CylinderGeometry(0.014, 0.014, 0.055, 6)),
+          new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.8 })
+        );
+        stem.position.set(0.01, 0.13, 0);
+        const trim = new THREE.Mesh(
+          getSharedGeo('hat_autumn_trim', () => new THREE.TorusGeometry(0.19, 0.012, 4, 10)),
+          new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.55, metalness: 0.25 })
+        );
+        trim.rotation.x = Math.PI / 2;
+        trim.position.y = 0.015;
+        const leaf = new THREE.Mesh(
+          getSharedGeo('hat_autumn_leaf', () => new THREE.OctahedronGeometry(0.052, 0)),
+          new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xdc2626, emissiveIntensity: 0.48, roughness: 0.4 })
+        );
+        leaf.scale.set(1.2, 0.28, 1.3);
+        leaf.position.set(0.13, 0.08, 0.14);
+        g.add(cap, stem, trim, leaf);
+      } else if (hatKey === 'snowflake_tiara') {
+        const arc = new THREE.Mesh(
+          getSharedGeo('hat_snow_arc', () => new THREE.TorusGeometry(0.19, 0.014, 4, 12, Math.PI)),
+          new THREE.MeshStandardMaterial({ color: 0xe0f2fe, metalness: 0.65, roughness: 0.22 })
+        );
+        arc.position.set(0, 0.03, 0.05);
+        const hex = new THREE.Mesh(
+          getSharedGeo('hat_snow_hex', () => new THREE.CylinderGeometry(0.062, 0.062, 0.014, 6)),
+          new THREE.MeshStandardMaterial({ color: 0xbae6fd, emissive: 0x38bdf8, emissiveIntensity: 0.65, roughness: 0.18 })
+        );
+        hex.rotation.x = Math.PI / 2;
+        hex.position.set(0, 0.15, 0.14);
+        const gem = new THREE.Mesh(
+          getSharedGeo('hat_snow_gem', () => new THREE.OctahedronGeometry(0.042, 0)),
+          new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0x7dd3fc, emissiveIntensity: 0.72, roughness: 0.15 })
+        );
+        gem.position.set(0, 0.15, 0.16);
+        const auraRing = new THREE.Mesh(
+          getSharedGeo('hat_snow_aura', () => new THREE.TorusGeometry(0.24, 0.010, 4, 12)),
+          new THREE.MeshStandardMaterial({ color: 0x7dd3fc, emissive: 0x38bdf8, emissiveIntensity: 0.7, transparent: true, opacity: 0.78 })
+        );
+        auraRing.rotation.x = Math.PI / 2;
+        auraRing.position.y = 0.21;
+        g.add(arc, hex, gem, auraRing);
+        animParts.auraRing = auraRing;
+      } else if (hatKey === 'cyber_headset') {
+        const band = new THREE.Mesh(
+          getSharedGeo('hat_cyber_band', () => new THREE.TorusGeometry(0.22, 0.018, 4, 10, Math.PI)),
+          new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.72, roughness: 0.28 })
+        );
+        band.position.y = 0.01;
+        const earGeo = getSharedGeo('hat_cyber_ear', () => new THREE.ConeGeometry(0.062, 0.135, 4));
+        const earL = new THREE.Mesh(earGeo, new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0ea5e9, emissiveIntensity: 0.75, roughness: 0.25 }));
+        earL.position.set(-0.14, 0.21, 0);
+        earL.rotation.z = 0.24;
+        const earR = new THREE.Mesh(earGeo, new THREE.MeshStandardMaterial({ color: 0xe879f9, emissive: 0xc026d3, emissiveIntensity: 0.75, roughness: 0.25 }));
+        earR.position.set(0.14, 0.21, 0);
+        earR.rotation.z = -0.24;
+        const pulseRing = new THREE.Mesh(
+          getSharedGeo('hat_cyber_ring', () => new THREE.TorusGeometry(0.25, 0.010, 4, 12)),
+          new THREE.MeshStandardMaterial({ color: 0xe879f9, emissive: 0x38bdf8, emissiveIntensity: 0.72, transparent: true, opacity: 0.82 })
+        );
+        pulseRing.rotation.x = Math.PI / 2;
+        pulseRing.position.y = 0.14;
+        g.add(band, earL, earR, pulseRing);
+        animParts.auraRing = pulseRing;
+      } else if (hatKey === 'celestial_orrery') {
+        const core = new THREE.Mesh(
+          getSharedGeo('hat_orrery_core', () => new THREE.OctahedronGeometry(0.062, 0)),
+          new THREE.MeshPhysicalMaterial({ color: 0xfef08a, emissive: 0xfbbf24, emissiveIntensity: 0.9, roughness: 0.15, metalness: 0.3, clearcoat: 1.0, iridescence: 0.65, iridescenceIOR: 1.3 })
+        );
+        core.position.y = 0.22;
+        const innerRing = new THREE.Mesh(
+          getSharedGeo('hat_orrery_r1', () => new THREE.TorusGeometry(0.165, 0.010, 4, 12)),
+          new THREE.MeshStandardMaterial({ color: 0xfbbf24, metalness: 0.82, roughness: 0.2, emissive: 0x92400e, emissiveIntensity: 0.3 })
+        );
+        innerRing.position.y = 0.22;
+        innerRing.rotation.set(Math.PI / 2.4, 0.2, 0);
+        const outerRing = new THREE.Mesh(
+          getSharedGeo('hat_orrery_r2', () => new THREE.TorusGeometry(0.245, 0.010, 4, 12)),
+          new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x38bdf8, emissiveIntensity: 0.75, roughness: 0.2 })
+        );
+        outerRing.position.y = 0.22;
+        outerRing.rotation.set(Math.PI / 1.8, -0.3, 0);
+        const planet = new THREE.Mesh(
+          getSharedGeo('hat_orrery_planet', () => new THREE.IcosahedronGeometry(0.032, 0)),
+          new THREE.MeshStandardMaterial({ color: 0xf472b6, emissive: 0xec4899, emissiveIntensity: 0.55, roughness: 0.3 })
+        );
+        planet.position.set(0.245, 0, 0);
+        outerRing.add(planet);
+        g.add(core, innerRing, outerRing);
+        animParts.innerRing = innerRing;
+        animParts.outerRing = outerRing;
+      }
+
+      g.userData.hatKey = hatKey;
+      g.userData.variantKey = variantKey || 'normal';
+      g.userData.animParts = animParts;
+      if (variantKey && variantKey !== 'normal') {
+        applyVariantFinish(g, variantKey);
+      }
+      return g;
+    }
+
+    // Low-poly procedural builder for the 3 new rare stones (plus fallback for existing 5)
+    function buildRareStoneMesh(stoneKey, variantKey = 'normal') {
+      const g = new THREE.Group();
+      if (stoneKey === 'amber_fossil') {
+        const body = new THREE.Mesh(
+          getSharedGeo('st_amber', () => new THREE.DodecahedronGeometry(0.14, 0)),
+          new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xb45309, emissiveIntensity: 0.35, roughness: 0.2, transparent: true, opacity: 0.82 })
+        );
+        const leaf = new THREE.Mesh(
+          getSharedGeo('st_amber_leaf', () => new THREE.OctahedronGeometry(0.055, 0)),
+          new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.6 })
+        );
+        leaf.scale.set(1.2, 0.3, 0.8);
+        g.add(body, leaf);
+      } else if (stoneKey === 'aurora_fluorite') {
+        const crystal = new THREE.Mesh(
+          getSharedGeo('st_fluorite', () => new THREE.OctahedronGeometry(0.15, 0)),
+          new THREE.MeshPhysicalMaterial({ color: 0xa78bfa, emissive: 0x38bdf8, emissiveIntensity: 0.65, roughness: 0.16, clearcoat: 1.0, iridescence: 0.6 })
+        );
+        crystal.scale.set(0.85, 1.35, 0.85);
+        const aura = new THREE.Mesh(
+          getSharedGeo('st_fluorite_ring', () => new THREE.TorusGeometry(0.19, 0.010, 4, 12)),
+          new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x38bdf8, emissiveIntensity: 0.72 })
+        );
+        aura.rotation.x = Math.PI / 2;
+        g.add(crystal, aura);
+      } else if (stoneKey === 'celestial_meteorite') {
+        const core = new THREE.Mesh(
+          getSharedGeo('st_meteor', () => new THREE.IcosahedronGeometry(0.14, 0)),
+          new THREE.MeshPhysicalMaterial({ color: 0x1e293b, metalness: 0.82, roughness: 0.32, emissive: 0xf59e0b, emissiveIntensity: 0.42, clearcoat: 0.8 })
+        );
+        const vein = new THREE.Mesh(
+          getSharedGeo('st_meteor_vein', () => new THREE.TorusGeometry(0.145, 0.012, 4, 10)),
+          new THREE.MeshStandardMaterial({ color: 0xfbbf24, emissive: 0xf59e0b, emissiveIntensity: 0.85 })
+        );
+        vein.rotation.set(0.8, 0.5, 0);
+        g.add(core, vein);
+      } else {
+        const palette = {
+          rose_riverstone: 0xf9a8d4,
+          moss_agate: 0x4ade80,
+          crystal_quartz: 0xe0f2fe,
+          golden_pebble: 0xfbbf24,
+          starlight_opal: 0xc4b5fd,
+        };
+        const rock = new THREE.Mesh(
+          getSharedGeo('st_fallback', () => new THREE.DodecahedronGeometry(0.13, 0)),
+          new THREE.MeshStandardMaterial({ color: palette[stoneKey] || 0x94a3b8, roughness: 0.55 })
+        );
+        rock.scale.set(1.15, 0.72, 0.95);
+        g.add(rock);
+      }
+      g.userData.stoneKey = stoneKey;
+      g.userData.variantKey = variantKey || 'normal';
+      if (variantKey && variantKey !== 'normal') applyVariantFinish(g, variantKey);
+      return g;
+    }
+
+    function updateHatAura(elapsedSec) {
+      if (!equippedHatGroup) return;
+      const t = Number(elapsedSec || 0);
+      const ap = equippedHatGroup.userData && equippedHatGroup.userData.animParts;
+      if (ap) {
+        if (ap.auraRing) ap.auraRing.rotation.z = t * 1.1;
+        if (ap.innerRing) ap.innerRing.rotation.y = t * 1.3;
+        if (ap.outerRing) ap.outerRing.rotation.y = -t * 0.9;
+        if (ap.ears) {
+          const b = Math.sin(t * 2.8) * 0.08;
+          ap.ears[0].rotation.z = b;
+          ap.ears[1].rotation.z = -b;
+        }
+      }
+      const vSp = equippedHatGroup.userData && equippedHatGroup.userData.variantSparkles;
+      if (vSp) vSp.rotation.y = t * 1.4;
+    }
+
+    function setEquippedHat(hatKey, variantKey = 'normal') {
+      const nextKey = String(hatKey || 'none');
+      const nextVariant = String(variantKey || 'normal');
+      equippedHatKey = nextKey;
+      equippedHatVariant = nextVariant;
+      if (equippedHatGroup) {
+        if (equippedHatGroup.parent) equippedHatGroup.parent.remove(equippedHatGroup);
+        disposeSceneObject(equippedHatGroup);
+        equippedHatGroup = null;
+      }
+      if (nextKey === 'none' || !rigBones || !rigBones.head) return false;
+      const g = buildHatMesh(nextKey, nextVariant);
+      g.position.set(0, CHAR_ID === 'tree' ? 0.52 : 0.46, 0);
+      rigBones.head.add(g);
+      equippedHatGroup = g;
+      return true;
+    }
+
+    // =========================================================================
+    // Reusable 24-Slot Gacha VFX Object Pool (InstancedMesh, zero runtime alloc)
+    // =========================================================================
+    const GACHA_VFX_POOL_SIZE = 24;
+    const gachaVfxGeo = getSharedGeo('gacha_vfx_octa', () => new THREE.OctahedronGeometry(0.058, 0));
+    const gachaVfxMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    gachaVfxMat.userData = { shared: true, pool: 'gachaVfx' };
+    const gachaVfxInstanced = new THREE.InstancedMesh(gachaVfxGeo, gachaVfxMat, GACHA_VFX_POOL_SIZE);
+    gachaVfxInstanced.name = 'GachaVfxPool24';
+    gachaVfxInstanced.visible = false;
+    gachaVfxInstanced.frustumCulled = false;
+    scene.add(gachaVfxInstanced);
+
+    const gachaAuraTex = getSharedCanvasTex('gacha_aura_256', 256, (c, s) => {
+      const h = s / 2;
+      const grad = c.createRadialGradient(h, h, 8, h, h, h);
+      grad.addColorStop(0.0, 'rgba(255,255,255,0.95)');
+      grad.addColorStop(0.45, 'rgba(255,255,255,0.42)');
+      grad.addColorStop(1.0, 'rgba(255,255,255,0.0)');
+      c.fillStyle = grad;
+      c.fillRect(0, 0, s, s);
+    });
+    const gachaAuraMat = new THREE.MeshBasicMaterial({
+      map: gachaAuraTex,
+      color: 0xfbbf24,
+      transparent: true,
+      opacity: 0.0,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    });
+    gachaAuraMat.userData = { shared: true, pool: 'gachaAura' };
+    const gachaAuraMesh = new THREE.Mesh(
+      getSharedGeo('gacha_aura_plane', () => new THREE.PlaneGeometry(1.25, 1.25)),
+      gachaAuraMat
+    );
+    gachaAuraMesh.visible = false;
+    scene.add(gachaAuraMesh);
+
+    const gachaVfxSlots = Array.from({ length: GACHA_VFX_POOL_SIZE }, () => ({
+      active: false,
+      x: 0, y: 0, z: 0,
+      vx: 0, vy: 0, vz: 0,
+      rx: 0, ry: 0, spin: 0,
+      baseScale: 1,
+      life: 0,
+      maxLife: 1,
+    }));
+    const gachaTmpObj = new THREE.Object3D();
+    const gachaTmpColor = new THREE.Color();
+    let activeGachaSpin = false;
+    let gachaSpinElapsed = 0;
+    let gachaSpinDurationSec = 1.6;
+    let gachaRevealTimerId = 0;
+    let gachaActiveCount = 0;
+    let gachaRevealCount = 0;
+    let gachaLastTier = 'Common';
+
+    const GACHA_TIER_STYLE = {
+      Common:    { count: 8,  colors: [0xf8fafc, 0xcbd5e1], aura: 0xcbd5e1, action: 'Jump',      emotion: 'happy' },
+      Uncommon:  { count: 12, colors: [0x38bdf8, 0x7dd3fc], aura: 0x38bdf8, action: 'Jump',      emotion: 'happy' },
+      Rare:      { count: 18, colors: [0xa78bfa, 0xc4b5fd], aura: 0xa78bfa, action: 'HappySpin', emotion: 'excited' },
+      Epic:      { count: 22, colors: [0xf59e0b, 0xfbbf24], aura: 0xf59e0b, action: 'HappySpin', emotion: 'excited' },
+      Legendary: { count: 24, colors: [0xfbbf24, 0xf472b6, 0x38bdf8, 0xa78bfa, 0x34d399, 0xfef08a], aura: 0xfbbf24, action: 'Proud', emotion: 'proud' },
+    };
+
+    function disposeGachaRevealResources() {
+      if (gachaRevealTimerId) {
+        clearTimeout(gachaRevealTimerId);
+        gachaRevealTimerId = 0;
+      }
+      activeGachaSpin = false;
+      gachaSpinElapsed = 0;
+      gachaActiveCount = 0;
+      for (let i = 0; i < GACHA_VFX_POOL_SIZE; i++) {
+        gachaVfxSlots[i].active = false;
+      }
+      gachaVfxInstanced.visible = false;
+      gachaAuraMesh.visible = false;
+      gachaAuraMat.opacity = 0;
+      if (typeof scheduleNextRenderTick === 'function') {
+        scheduleNextRenderTick();
+      }
+      return true;
+    }
+
+    function triggerGachaReveal(rarity = 'Common', opts = {}) {
+      const tierKey = Object.prototype.hasOwnProperty.call(GACHA_TIER_STYLE, rarity) ? rarity : 'Common';
+      gachaLastTier = tierKey;
+      if (renderSuspended || document.hidden || focusCalmMode) {
+        disposeGachaRevealResources();
+        return { skipped: true, reason: 'suppressed', tier: tierKey, poolSize: GACHA_VFX_POOL_SIZE };
+      }
+      if (gachaRevealTimerId) {
+        clearTimeout(gachaRevealTimerId);
+        gachaRevealTimerId = 0;
+      }
+      const cfg = GACHA_TIER_STYLE[tierKey];
+      const sc = Math.max(0.12, stageGroup ? stageGroup.scale.x : 0.30);
+      const ox = stageGroup ? stageGroup.position.x : 0;
+      const oy = (stageGroup ? stageGroup.position.y : 0) + 1.25 * sc;
+      const count = Math.min(GACHA_VFX_POOL_SIZE, Math.max(4, Number(opts.count || cfg.count)));
+      const durMs = Math.max(100, Math.min(2200, Number(opts.durationMs || 1500)));
+      gachaSpinDurationSec = durMs / 1000;
+      gachaSpinElapsed = 0;
+      gachaActiveCount = count;
+      gachaRevealCount += 1;
+
+      for (let i = 0; i < GACHA_VFX_POOL_SIZE; i++) {
+        const s = gachaVfxSlots[i];
+        if (i < count) {
+          const ang = (i / count) * Math.PI * 2 + (i % 3) * 0.14;
+          const spd = (0.55 + (i % 5) * 0.14) * Math.max(0.35, sc * 1.6);
+          s.active = true;
+          s.x = ox + Math.cos(ang) * 0.12 * sc;
+          s.y = oy;
+          s.z = 0.22 + Math.sin(ang) * 0.08 * sc;
+          s.vx = Math.cos(ang) * spd;
+          s.vy = (0.45 + (i % 4) * 0.18) * Math.max(0.35, sc * 1.5);
+          s.vz = Math.sin(ang) * spd * 0.45;
+          s.rx = 0;
+          s.ry = ang;
+          s.spin = (i % 2 === 0 ? 1 : -1) * (3.2 + (i % 4) * 0.7);
+          s.baseScale = Math.max(0.35, sc * 1.25) * (0.75 + (i % 3) * 0.18);
+          s.life = 0;
+          s.maxLife = Math.min(gachaSpinDurationSec, 0.85 + (i % 4) * 0.16);
+          gachaTmpColor.setHex(cfg.colors[i % cfg.colors.length]);
+          gachaVfxInstanced.setColorAt(i, gachaTmpColor);
+          gachaTmpObj.position.set(s.x, s.y, s.z);
+          gachaTmpObj.scale.setScalar(s.baseScale);
+          gachaTmpObj.updateMatrix();
+          gachaVfxInstanced.setMatrixAt(i, gachaTmpObj.matrix);
+        } else {
+          s.active = false;
+          gachaTmpObj.position.set(0, -99, 0);
+          gachaTmpObj.scale.setScalar(0.0001);
+          gachaTmpObj.updateMatrix();
+          gachaVfxInstanced.setMatrixAt(i, gachaTmpObj.matrix);
+        }
+      }
+      gachaVfxInstanced.instanceMatrix.needsUpdate = true;
+      if (gachaVfxInstanced.instanceColor) gachaVfxInstanced.instanceColor.needsUpdate = true;
+      gachaVfxInstanced.visible = true;
+
+      gachaAuraMat.color.setHex(cfg.aura);
+      gachaAuraMat.opacity = 0.72;
+      gachaAuraMesh.position.set(ox, oy, -0.05);
+      gachaAuraMesh.scale.setScalar(Math.max(0.4, sc * 2.1));
+      gachaAuraMesh.visible = true;
+
+      activeGachaSpin = true;
+      if (typeof playAnimation === 'function' && !opts.skipPetAnim) {
+        playAnimation(cfg.action, { fadeDuration: 0.18, emotion: cfg.emotion });
+      }
+      if (typeof wakeRenderLoopIfSleeping === 'function') {
+        wakeRenderLoopIfSleeping();
+      }
+      // Hard cap timer ensures idle 0/15 FPS throttle restores promptly (<= 100ms after end)
+      gachaRevealTimerId = setTimeout(() => {
+        gachaRevealTimerId = 0;
+        disposeGachaRevealResources();
+      }, durMs);
+      return { started: true, tier: tierKey, activeParticles: count, durationMs: durMs, poolSize: GACHA_VFX_POOL_SIZE };
+    }
+
+    function updateGachaVfxPool(dt) {
+      if (!activeGachaSpin) return;
+      gachaSpinElapsed += dt;
+      if (gachaSpinElapsed >= gachaSpinDurationSec) {
+        disposeGachaRevealResources();
+        return;
+      }
+      let alive = 0;
+      for (let i = 0; i < GACHA_VFX_POOL_SIZE; i++) {
+        const s = gachaVfxSlots[i];
+        if (!s.active) continue;
+        s.life += dt;
+        const u = s.life / Math.max(0.05, s.maxLife);
+        if (u >= 1) {
+          s.active = false;
+          gachaTmpObj.position.set(0, -99, 0);
+          gachaTmpObj.scale.setScalar(0.0001);
+          gachaTmpObj.updateMatrix();
+          gachaVfxInstanced.setMatrixAt(i, gachaTmpObj.matrix);
+          continue;
+        }
+        alive += 1;
+        s.x += s.vx * dt;
+        s.y += s.vy * dt;
+        s.z += s.vz * dt;
+        s.vy -= 0.78 * dt;
+        s.rx += s.spin * dt;
+        s.ry += s.spin * 0.7 * dt;
+        const fade = 1.0 - u * u;
+        gachaTmpObj.position.set(s.x, s.y, s.z);
+        gachaTmpObj.rotation.set(s.rx, s.ry, 0);
+        gachaTmpObj.scale.setScalar(Math.max(0.001, s.baseScale * fade));
+        gachaTmpObj.updateMatrix();
+        gachaVfxInstanced.setMatrixAt(i, gachaTmpObj.matrix);
+      }
+      gachaActiveCount = alive;
+      gachaVfxInstanced.instanceMatrix.needsUpdate = true;
+      const auraU = Math.min(1, gachaSpinElapsed / Math.max(0.1, gachaSpinDurationSec));
+      gachaAuraMat.opacity = Math.max(0, 0.72 * (1 - auraU));
+      gachaAuraMesh.rotation.z = gachaSpinElapsed * 1.4;
+      if (alive === 0 && auraU >= 0.95) {
+        disposeGachaRevealResources();
+      }
+    }
+
+    const campPropsSys = createCampPropsSubsystem({
+      THREE,
+      campPropsGroup,
+      disposeSceneObject,
+      getActiveTheme: () => CHAR_ID,
+      applyVariantFinish,
+    });
+
+    function buildCampPropMesh(pk, explicitTheme, variantKey = 'normal') {
+      return campPropsSys.buildCampPropMesh(pk, explicitTheme, variantKey);
+    }
+
+    function setCampProps(propList, explicitTheme, variantMap = null) {
+      const cnt = campPropsSys.setCampProps(propList, explicitTheme, variantMap);
+      activeCampProps = campPropsSys.getActiveProps();
+      return cnt;
+    }
+
+    // Surprise 14-GLB Visitor Stage (lazy-loaded & strictly disposed on exit)
+    const visitorStageGroup = new THREE.Group();
+    visitorStageGroup.name = 'VisitorStage';
+    visitorStageGroup.visible = false;
+    scene.add(visitorStageGroup);
+    let visitorRoot = null;
+    let visitorMixer = null;
+    let visitorModelName = '';
+    let visitorActive = false;
+
+    let sharedGltfLoader = null;
+    let sharedDracoLoader = null;
+    async function ensureGlbLoaders() {
+      if (sharedGltfLoader) return sharedGltfLoader;
+      if (!GLTFLoaderRef || !DRACOLoaderRef) {
+        const [{ GLTFLoader }, { DRACOLoader }] = await Promise.all([
+          import('three/addons/loaders/GLTFLoader.js'),
+          import('three/addons/loaders/DRACOLoader.js'),
+        ]);
+        GLTFLoaderRef = GLTFLoader;
+        DRACOLoaderRef = DRACOLoader;
+      }
+      sharedGltfLoader = new GLTFLoaderRef();
+      sharedDracoLoader = new DRACOLoaderRef();
+      sharedGltfLoader.setDRACOLoader(sharedDracoLoader);
+      return sharedGltfLoader;
+    }
+
+    let visitorRequestSeq = 0;
+
+    function dismissVisitorGLB() {
+      visitorRequestSeq++;
+      if (visitorMixer) {
+        visitorMixer.stopAllAction();
+        visitorMixer = null;
+      }
+      if (visitorRoot) {
+        visitorStageGroup.remove(visitorRoot);
+        disposeSceneObject(visitorRoot);
+        visitorRoot = null;
+      }
+      visitorStageGroup.visible = false;
+      visitorModelName = '';
+      visitorActive = false;
+      if (renderer && renderer.renderLists) {
+        renderer.renderLists.dispose();
+      }
+      return disposedResourceCount;
+    }
+
+    async function spawnVisitorGLB(glbFile, opts = {}) {
+      dismissVisitorGLB();
+      const mySeq = visitorRequestSeq;
+      const fname = String(glbFile || '').trim();
+      if (!fname) return false;
+      try {
+        const loader = await ensureGlbLoaders();
+        if (mySeq !== visitorRequestSeq) return false;
+        const url = `./assets/models/${fname}`;
+        const gltf = await new Promise((resolve, reject) => {
+          loader.load(url, resolve, undefined, reject);
+        });
+        const model = gltf.scene || (gltf.scenes && gltf.scenes[0]);
+        if (!model) return false;
+        if (mySeq !== visitorRequestSeq) {
+          disposeSceneObject(model);
+          return false;
+        }
+        capModelTextures(model, 1024);
+
+        const box = new THREE.Box3().setFromObject(model);
+        const size = new THREE.Vector3();
+        box.getSize(size);
+        const scale = 0.92 / Math.max(0.05, size.y);
+        model.scale.setScalar(scale);
+        model.updateMatrixWorld(true);
+
+        const scaledBox = new THREE.Box3().setFromObject(model);
+        const center = new THREE.Vector3();
+        scaledBox.getCenter(center);
+        model.position.x -= center.x;
+        model.position.z -= center.z;
+        model.position.y -= scaledBox.min.y;
+
+        visitorStageGroup.position.set(0.65, 0, -0.18);
+        visitorStageGroup.rotation.y = -0.35;
+        visitorStageGroup.scale.setScalar(Math.max(0.18, userScaleFactor));
+        visitorStageGroup.add(model);
+        visitorStageGroup.visible = true;
+        visitorRoot = model;
+        visitorModelName = fname;
+        visitorActive = true;
+
+        if (gltf.animations && gltf.animations.length > 0) {
+          visitorMixer = new THREE.AnimationMixer(model);
+          const act = visitorMixer.clipAction(gltf.animations[0]);
+          act.play();
+        }
+        return true;
+      } catch (err) {
+        console.warn('[VisitorGLB] Failed to load visitor:', fname, err);
+        return false;
+      }
+    }
 
     async function ensureSoloPlayLoaded() {
       if (soloPlaySys) return soloPlaySys;
@@ -6240,6 +7229,9 @@
           if (pendingSoloSkillXP && typeof soloPlaySys.setSkillXP === 'function') {
             soloPlaySys.setSkillXP(pendingSoloSkillXP);
           }
+          if (pendingUnlockedSoloActions && typeof soloPlaySys.setUnlockedSoloActions === 'function') {
+            soloPlaySys.setUnlockedSoloActions(pendingUnlockedSoloActions);
+          }
           return soloPlaySys;
         } catch (err) {
           soloPlayPromise = null;
@@ -6250,107 +7242,30 @@
       return soloPlayPromise;
     }
 
-    async function ensureWorldRpgLoaded() {
-      if (worldRpgSys) return worldRpgSys;
-      if (worldRpgPromise) return worldRpgPromise;
-      worldRpgPromise = (async () => {
-        try {
-          const [
-            { GLTFLoader },
-            { DRACOLoader },
-            SkeletonUtils,
-            { createWorldRPGDefenseSubsystem },
-          ] = await Promise.all([
-            import('three/addons/loaders/GLTFLoader.js'),
-            import('three/addons/loaders/DRACOLoader.js'),
-            import('three/addons/utils/SkeletonUtils.js'),
-            import('./world_rpg_defense.js'),
-          ]);
-          GLTFLoaderRef = GLTFLoader;
-          DRACOLoaderRef = DRACOLoader;
-          SkeletonUtilsRef = SkeletonUtils;
-
-          worldRpgSys = createWorldRPGDefenseSubsystem({
-            THREE,
-            GLTFLoader: GLTFLoaderRef,
-            DRACOLoader: DRACOLoaderRef,
-            SkeletonUtils: SkeletonUtilsRef,
-            createSoftVinylMaterial,
-            scene,
-            camera,
-            characterPivot,
-            stageGroup,
-            shadowPlane,
-            meadowStripMesh,
-            hemiLight,
-            keyLight,
-            fillLight,
-            backRimLight,
-            pawFootprintMatTemplate,
-            getRigBones: () => rigBones,
-            getHeroClips: () => ({
-              Idle: ensureAction('Idle').getClip(),
-              Walk: ensureAction('Walk').getClip(),
-              Run: ensureAction('Run').getClip(),
-              Jump: ensureAction('Jump').getClip(),
-              HappySpin: ensureAction('HappySpin').getClip(),
-            }),
-            setStageYawOverride,
-            setHeroAnimTimeScale: (scale = 1.0) => {
-              if (currentAction) currentAction.setEffectiveTimeScale(scale);
-            },
-            addBoneEulerOffset,
-            playAnimation,
-            triggerEmotionEmote,
-            primaryCharId: CHAR_ID,
-            partnerCharId: PARTNER_CHAR_ID,
-            partnerStageGroup,
-            partnerPivot,
-            getPartnerRigBones: () => partnerRigBones,
-            ensurePartnerRigReady,
-            playPartnerAnimation,
-            isPartnerReady: () => partnerReady,
-          });
-          if (pendingRpgState) {
-            worldRpgSys.syncRPGStateFromPython(pendingRpgState);
-          }
-          if (pendingWorldviewTheme) {
-            worldRpgSys.applyWorldviewTheme(pendingWorldviewTheme, true);
-          }
-          if (pendingWeaponType) {
-            worldRpgSys.setWeaponType(pendingWeaponType);
-          }
-          if (pendingTypingStats && worldRpgSys.syncTypingHudPulse) {
-            worldRpgSys.syncTypingHudPulse(pendingTypingStats);
-          }
-          window.ppongRPGState = worldRpgSys.getRPGState();
-          return worldRpgSys;
-        } catch (err) {
-          worldRpgPromise = null;
-          console.error('Failed to lazy-load world_rpg_defense.js:', err);
-          return null;
-        }
-      })();
-      return worldRpgPromise;
-    }
-
-    window.playSoloAction = (key, dur) => {
+    window.playSoloAction = (key, dur, opts) => {
+      if (typeof wakeRenderLoopIfSleeping === 'function') wakeRenderLoopIfSleeping();
       if (!soloPlaySys) {
         ensureSoloPlayLoaded().then((sys) => {
-          if (sys) {
-            if (worldRpgSys && worldRpgSys.isCombatActive()) worldRpgSys.stopCombatAndDefense();
-            sys.playSoloAction(key, dur);
-          }
+          if (sys) sys.playSoloAction(key, dur, opts);
         });
         return true;
       }
-      if (worldRpgSys && worldRpgSys.isCombatActive()) worldRpgSys.stopCombatAndDefense();
-      return soloPlaySys.playSoloAction(key, dur);
+      return soloPlaySys.playSoloAction(key, dur, opts);
     };
     window.stopSoloAction = () => {
       if (soloPlaySys) soloPlaySys.stopSoloAction();
     };
     window.getSoloActionsList = () => (soloPlaySys ? soloPlaySys.getAllActions() : {});
+    window.setUnlockedSoloActions = (list) => {
+      pendingUnlockedSoloActions = Array.isArray(list) ? list.slice() : [];
+      if (soloPlaySys && typeof soloPlaySys.setUnlockedSoloActions === 'function') {
+        return soloPlaySys.setUnlockedSoloActions(pendingUnlockedSoloActions);
+      }
+      return pendingUnlockedSoloActions;
+    };
+    window.getUnlockedSoloActions = () => (soloPlaySys && typeof soloPlaySys.getUnlockedSoloActions === 'function'
+      ? soloPlaySys.getUnlockedSoloActions()
+      : (pendingUnlockedSoloActions || []));
     window.isSoloPlayingActive = () => Boolean(soloPlaySys && soloPlaySys.isSoloPlayingActive());
     window.getSoloSkillXP = () => (soloPlaySys ? soloPlaySys.getSkillXP() : (pendingSoloSkillXP || {}));
     window.setSoloSkillXP = (obj) => {
@@ -6359,104 +7274,164 @@
     };
     window.getLastSoloResult = () => (soloPlaySys ? soloPlaySys.getLastResult() : null);
 
-    // World RPG, Skirmish, Wave Defense, Consumables & Multi-Worldview Bridge API
-    window.startSkirmish = (arch) => {
-      if (!worldRpgSys) {
-        ensureWorldRpgLoaded().then((sys) => sys && sys.startSkirmish(arch));
+    async function ensureDioramaLoaded() {
+      if (dioramaSys) return dioramaSys;
+      if (dioramaPromise) return dioramaPromise;
+      dioramaPromise = (async () => {
+        try {
+          const { createDioramaSubsystem } = await import('./diorama_manager.js');
+          dioramaSys = createDioramaSubsystem({
+            THREE,
+            scene,
+            characterPivot,
+            stageGroup,
+            getRigBones: () => rigBones,
+            addBoneEulerOffset,
+            playAnimation,
+            triggerEmotionEmote,
+            disposeSceneObject,
+            applyVariantFinish,
+          });
+          if (pendingDioramaState) {
+            dioramaSys.syncDioramaState(pendingDioramaState);
+          }
+          if (pendingPersonalityKey) {
+            dioramaSys.setPersonalityVisual(pendingPersonalityKey);
+          }
+          return dioramaSys;
+        } catch (err) {
+          dioramaPromise = null;
+          console.error('Failed to lazy-load diorama_manager.js:', err);
+          return null;
+        }
+      })();
+      return dioramaPromise;
+    }
+
+    window.syncDioramaState = (st) => {
+      pendingDioramaState = st || {};
+      if (!dioramaSys) {
+        ensureDioramaLoaded();
+        return 0;
+      }
+      return dioramaSys.syncDioramaState(pendingDioramaState);
+    };
+    window.setPersonalityVisual = (pk) => {
+      pendingPersonalityKey = String(pk || 'balanced');
+      if (!dioramaSys) {
+        ensureDioramaLoaded();
+        return pendingPersonalityKey;
+      }
+      return dioramaSys.setPersonalityVisual(pendingPersonalityKey);
+    };
+    window.interactWithDiorama = (itemId, durSec) => {
+      if (typeof wakeRenderLoopIfSleeping === 'function') wakeRenderLoopIfSleeping();
+      if (!dioramaSys) {
+        ensureDioramaLoaded().then((sys) => {
+          if (sys) sys.interactWithDiorama(itemId, durSec);
+        });
         return true;
       }
-      return worldRpgSys.startSkirmish(arch);
+      return dioramaSys.interactWithDiorama(itemId, durSec);
     };
-    window.startWaveDefense = (wave) => {
-      if (!worldRpgSys) {
-        ensureWorldRpgLoaded().then((sys) => sys && sys.startWaveDefense(wave));
-        return true;
-      }
-      return worldRpgSys.startWaveDefense(wave);
+    window.stopDioramaInteraction = () => {
+      if (dioramaSys) dioramaSys.stopDioramaInteraction();
     };
-    window.prepareDefenseArena = () => {
-      if (CHAR_ID === 'tree') return false;
-      if (!worldRpgSys) {
-        ensureWorldRpgLoaded().then((sys) => sys && sys.prepareDefenseArena && sys.prepareDefenseArena());
-        return true;
-      }
-      return worldRpgSys.prepareDefenseArena ? worldRpgSys.prepareDefenseArena() : false;
+    window.getDioramaDiagnostics = () => (dioramaSys ? dioramaSys.getDioramaDiagnostics() : {
+      placedItems: Array.isArray(pendingDioramaState?.placed_items) ? pendingDioramaState.placed_items : [],
+      placedCount: Array.isArray(pendingDioramaState?.placed_items) ? pendingDioramaState.placed_items.length : 0,
+      activeInteraction: null,
+      personalityVisual: pendingPersonalityKey || 'balanced',
+      interactionCompletedCount: 0,
+    });
+    window.buildHatMesh = buildHatMesh;
+    window.buildCampPropMesh = buildCampPropMesh;
+    window.buildRareStoneMesh = buildRareStoneMesh;
+    window.buildDioramaMesh = (itemId, variantKey = 'normal') => (dioramaSys ? dioramaSys.buildFurniture(itemId, variantKey) : null);
+    window.setEquippedHat = setEquippedHat;
+    window.setCampProps = setCampProps;
+    window.applyVariantFinish = applyVariantFinish;
+    window.SHINY_VARIANTS = SHINY_VARIANT_IDS.slice();
+    window.getShinyVariantMaterials = () => ({
+      pastel_prism: getShinyVariantMaterial('pastel_prism'),
+      midnight_neon: getShinyVariantMaterial('midnight_neon'),
+      champagne_gold: getShinyVariantMaterial('champagne_gold'),
+    });
+    window.triggerGachaReveal = triggerGachaReveal;
+    window.triggerGachaJuice = (tier, isNew = false, isTease = false) => triggerGachaReveal(tier, { isNew, isTease });
+    window.stopGachaReveal = disposeGachaRevealResources;
+    window.disposeGachaRevealResources = disposeGachaRevealResources;
+    window.getGachaVfxDiagnostics = () => {
+      const tier = getPowerTier();
+      const interval = getTargetFrameIntervalMs();
+      return {
+        poolSize: GACHA_VFX_POOL_SIZE,
+        activeParticles: gachaActiveCount,
+        activeGachaSpin,
+        revealCount: gachaRevealCount,
+        lastTier: gachaLastTier,
+        powerTier: tier,
+        targetFps: tier === 'suspended' ? 0 : (interval <= 0 ? 60 : Math.round(1000 / interval)),
+        sharedGeometries: SHARED_GEO_CACHE.size,
+        sharedTextures: SHARED_TEX_CACHE.size,
+        shinyMaterials: SHINY_MAT_CACHE.size,
+        instancedMesh: true,
+      };
     };
-    window.stopCombatAndDefense = () => (worldRpgSys ? worldRpgSys.stopCombatAndDefense() : null);
-    window.showDefenseNotice = (text, accent) => (worldRpgSys && worldRpgSys.showDefenseNotice ? worldRpgSys.showDefenseNotice(text, accent) : false);
-    window.triggerCursorSmite = (nx, ny) => (worldRpgSys ? worldRpgSys.triggerCursorSmite(nx, ny) : false);
-    window.triggerTacticalSkill = (skillKey) => (worldRpgSys ? worldRpgSys.triggerTacticalSkill(skillKey) : false);
-    window.useConsumableItem = (key) => {
-      if (CHAR_ID === 'tree' && !worldRpgSys) return false;
-      if (!worldRpgSys) {
-        ensureWorldRpgLoaded().then((sys) => sys && sys.useConsumableItem(key));
-        return true;
-      }
-      return worldRpgSys.useConsumableItem(key);
-    };
-    window.setRPGWeaponType = (wep) => {
-      pendingWeaponType = wep;
-      if (!worldRpgSys) return true;
-      return worldRpgSys.setWeaponType(wep);
-    };
+    window.getCampPropsDiagnostics = () => campPropsSys.getDiagnostics();
+    window.spawnVisitorGLB = spawnVisitorGLB;
+    window.dismissVisitorGLB = dismissVisitorGLB;
     window.applyWorldviewTheme = (themeKey) => {
       const modeMap = { fantasy: 0.0, cyberpunk: 1.0, scifi: 2.0, cozy: 3.0 };
       if (meadowUniforms && meadowUniforms.uWorldviewMode) {
-        meadowUniforms.uWorldviewMode.value = modeMap[themeKey] ?? 0.0;
+        meadowUniforms.uWorldviewMode.value = modeMap[themeKey] ?? 3.0;
       }
       pendingWorldviewTheme = themeKey;
-      if (!worldRpgSys) return themeKey;
-      const res = worldRpgSys.applyWorldviewTheme(themeKey);
-      window.ppongRPGState = worldRpgSys.getRPGState();
-      return res;
+      return themeKey;
     };
     window.syncRPGStateFromPython = (st) => {
       if (st && st.worldview && meadowUniforms && meadowUniforms.uWorldviewMode) {
         const modeMap = { fantasy: 0.0, cyberpunk: 1.0, scifi: 2.0, cozy: 3.0 };
-        meadowUniforms.uWorldviewMode.value = modeMap[st.worldview] ?? 0.0;
+        meadowUniforms.uWorldviewMode.value = modeMap[st.worldview] ?? 3.0;
+      }
+      if (st && typeof st.equippedHat === 'string') {
+        const nextVar = String(st.equippedHatVariant || st.equipped_hat_variant || 'normal');
+        if (st.equippedHat !== equippedHatKey || nextVar !== equippedHatVariant) {
+          setEquippedHat(st.equippedHat, nextVar);
+        }
+      }
+      if (st && Array.isArray(st.activeProps)) {
+        const nextSig = st.activeProps.join(',');
+        const propVars = st.propVariants || st.prop_variants || null;
+        if (nextSig !== activeCampProps.join(',') || propVars) {
+          setCampProps(st.activeProps, undefined, propVars);
+        }
+      }
+      const unlockedSolo = st && (
+        Array.isArray(st.unlocked_solo_actions) ? st.unlocked_solo_actions :
+        (Array.isArray(st.unlockedSoloActions) ? st.unlockedSoloActions :
+        (Array.isArray(st.unlocked_motions) ? st.unlocked_motions : st.unlockedMotions))
+      );
+      if (Array.isArray(unlockedSolo)) {
+        window.setUnlockedSoloActions(unlockedSolo);
       }
       pendingRpgState = st;
-      if (!worldRpgSys) {
-        window.ppongRPGState = st || {};
-        return st || {};
-      }
-      const res = worldRpgSys.syncRPGStateFromPython(st);
-      window.ppongRPGState = worldRpgSys.getRPGState();
-      return res;
+      window.ppongRPGState = st || {};
+      return st || {};
     };
-    window.getRPGState = () => (worldRpgSys ? worldRpgSys.getRPGState() : (pendingRpgState || {}));
-    window.isCombatActive = () => Boolean(worldRpgSys && worldRpgSys.isCombatActive());
+    window.syncWorldStateFromPython = window.syncRPGStateFromPython;
+    window.getRPGState = () => (pendingRpgState || {});
     window.syncTypingHudPulse = (typingStats) => {
       pendingTypingStats = typingStats;
-      return worldRpgSys && worldRpgSys.syncTypingHudPulse ? worldRpgSys.syncTypingHudPulse(typingStats) : false;
+      return Boolean(typingStats);
     };
-    window.getWorldRpgSys = () => worldRpgSys;
     window.getPartnerStageGroup = () => partnerStageGroup;
     window.isPartnerReady = () => Boolean(partnerReady);
-
-    window.addEventListener('pointerdown', (e) => {
-      if (e.target && e.target.closest && (
-        e.target.closest('#defense-tactical-hud')
-        || e.target.closest('#defense-pad-popover')
-        || e.target.closest('#defense-defeat-report')
-      )) return;
-      if (worldRpgSys && worldRpgSys.isCombatActive()) {
-        const nx = (e.clientX / Math.max(1, window.innerWidth)) * 2 - 1;
-        const ny = -((e.clientY / Math.max(1, window.innerHeight)) * 2 - 1);
-        if (worldRpgSys.tryHandleBuildPadClick && worldRpgSys.tryHandleBuildPadClick(nx, ny)) {
-          return;
-        }
-        worldRpgSys.triggerCursorSmite(nx, ny);
-      }
-    });
 
     window.addEventListener('pointermove', (e) => {
       const nx = (e.clientX / Math.max(1, window.innerWidth)) * 2 - 1;
       const ny = -((e.clientY / Math.max(1, window.innerHeight)) * 2 - 1);
       updateCursorTarget(nx, ny);
-      if (worldRpgSys && worldRpgSys.isCombatActive() && worldRpgSys.updateBuildPadHover) {
-        worldRpgSys.updateBuildPadHover(nx, ny);
-      }
     });
 
     let lastResizeW = window.innerWidth;
@@ -7039,7 +8014,7 @@
           const scan = Math.sin(peekState.scanTime * 3.2) * 0.35;
           addBoneEulerOffset(rigBones.head, 0.15 * d, scan * d, 0.10 * d);
         }
-      } else if (characterPivot.position.y < -0.001 && (!worldRpgSys || !worldRpgSys.isCombatActive())) {
+      } else if (characterPivot.position.y < -0.001) {
         characterPivot.position.y = THREE.MathUtils.lerp(characterPivot.position.y, 0, 1.0 - Math.exp(-12.0 * dt));
       }
 
@@ -7068,7 +8043,7 @@
         const flyExitAlpha = 1.0 - Math.exp(-14.0 * dt);
         characterPivot.rotation.x = THREE.MathUtils.lerp(characterPivot.rotation.x, 0, flyExitAlpha);
         if (Math.abs(characterPivot.rotation.x) < 0.005) characterPivot.rotation.x = 0;
-        if (!peekState.active && (!soloPlaySys || !soloPlaySys.isSoloPlayingActive()) && (!worldRpgSys || !worldRpgSys.isCombatActive())) {
+        if (!peekState.active && (!soloPlaySys || !soloPlaySys.isSoloPlayingActive())) {
           if (characterPivot.position.y > 0.001) {
             characterPivot.position.y = THREE.MathUtils.lerp(characterPivot.position.y, 0, flyExitAlpha);
             if (Math.abs(characterPivot.position.y) < 0.005) characterPivot.position.y = 0;
@@ -7109,12 +8084,10 @@
     }
 
     function updateContactShadow() {
-      const inCombat = Boolean(worldRpgSys && worldRpgSys.isCombatActive());
-      shadowPlane.visible = !inCombat;
+      shadowPlane.visible = true;
       if (meadowStripMesh) {
-        meadowStripMesh.visible = !inCombat;
+        meadowStripMesh.visible = true;
       }
-      if (inCombat) return;
 
       if (rigBones.leftFoot && rigBones.rightFoot && rigBones.hips) {
         rigBones.leftFoot.getWorldPosition(tmpVecL);
@@ -7484,6 +8457,7 @@
         pendingMeshCacheGeos = null;
         saveCachedProceduralGeos(toCache);
       }
+      ensureDioramaLoaded();
 
       window.emitPpongSync({
         type: 'subsystems_ready',
@@ -7492,91 +8466,231 @@
     }
 
     window.ensureSoloPlayLoaded = ensureSoloPlayLoaded;
-    window.ensureWorldRpgLoaded = ensureWorldRpgLoaded;
     window.getMotionDiagnostics = getMotionDiagnostics;
     window.poseForCapture = poseForCapture;
     window.captureCanvasPng = captureCanvasPng;
     window.resumeLiveLoop = resumeLiveLoop;
-    window.getPerformanceDiagnostics = () => ({
-      renderedFrames,
-      targetIntervalMs: getTargetFrameIntervalMs(Boolean(worldRpgSys && worldRpgSys.isCombatActive())),
-      worldRpgLoaded: Boolean(worldRpgSys),
-      soloPlayLoaded: Boolean(soloPlaySys),
-      userScaleFactor,
-      charId: CHAR_ID,
-      sparklesActive: sparkles.length,
-      meadowTrailActive: meadowTrailPatches.length,
-      footprintsActive: activeFootprints.length,
-      grassBladesActive: grassBlades.length,
-    });
 
     let lastRenderMs = 0;
-    function getTargetFrameIntervalMs(inCombatMode) {
-      if (document.hidden) return 1000;
+    let renderSuspended = false;
+    let focusCalmMode = false;
+    let rafId = 0;
+    let sleepTimerId = 0;
+    let activeMicroToy = false;
+    let lastActiveMotionMs = performance.now();
+
+    function getPowerTier() {
+      if (renderSuspended || document.hidden) return 'suspended';
       if (
-        inCombatMode
+        qaManualMode
+        || activeMicroToy
+        || activeGachaSpin
         || dragState.active
         || fallState.active
+        || petState.active
         || spiderSwingState.active
         || supermanFlyState.active
         || locoSpeedPx > 3.5
         || currentActionName === 'Walk'
         || currentActionName === 'Run'
-        || sparkles.length > 0
-        || meadowTrailPatches.length > 0
-        || activeFootprints.length > 0
-        || grassBlades.length > 0
-      ) {
-        return 0;
-      }
-      if (
-        renderedFrames < 6
-        || (currentActionName !== 'Idle' && currentActionName !== 'Sit' && currentActionName !== 'Sleepy')
-        || petState.active
+        || currentActionName === 'Dance'
+        || currentActionName === 'Jump'
         || peekState.active
         || magicDoodleState.active
         || magicDoodleState.lingerTime > 0
         || (soloPlaySys && soloPlaySys.isSoloPlayingActive())
-        || activeEmotes.length > 0
-        || Math.abs(stageGroup.rotation.z) > 0.002
+        || (dioramaSys && typeof dioramaSys.isInteracting === 'function' && dioramaSys.isInteracting())
       ) {
-        return 1000 / 30;
+        return 'active';
       }
-      return 1000 / 20;
+      return 'ambient';
     }
 
+    function isGachaSpinOnlyActive() {
+      return activeGachaSpin
+        && !qaManualMode
+        && !activeMicroToy
+        && !dragState.active
+        && !fallState.active
+        && !petState.active
+        && !spiderSwingState.active
+        && !supermanFlyState.active
+        && locoSpeedPx <= 3.5
+        && currentActionName !== 'Walk'
+        && currentActionName !== 'Run'
+        && currentActionName !== 'Dance'
+        && !peekState.active
+        && !magicDoodleState.active
+        && magicDoodleState.lingerTime <= 0
+        && !(soloPlaySys && soloPlaySys.isSoloPlayingActive())
+        && !(dioramaSys && typeof dioramaSys.isInteracting === 'function' && dioramaSys.isInteracting());
+    }
+
+    function getTargetFrameIntervalMs() {
+      const tier = getPowerTier();
+      if (tier === 'suspended') return -1;
+      if (tier === 'active') {
+        if (isGachaSpinOnlyActive()) return 1000 / 22; // 22 FPS capped gacha reveal cadence (< +5% CPU delta)
+        return 0;
+      }
+      return 1000 / 15; // 15 FPS calm ambient cadence (within 15~20 FPS, low VSync wakeup)
+    }
+
+    function wakeRenderLoopIfSleeping() {
+      if (renderSuspended || document.hidden) return;
+      if (sleepTimerId) {
+        clearTimeout(sleepTimerId);
+        sleepTimerId = 0;
+        if (!rafId) {
+          rafId = requestAnimationFrame(animate);
+        }
+      }
+    }
+
+    function scheduleNextRenderTick() {
+      if (renderSuspended || document.hidden) {
+        if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+        if (sleepTimerId) { clearTimeout(sleepTimerId); sleepTimerId = 0; }
+        return;
+      }
+      const targetIntervalMs = getTargetFrameIntervalMs();
+      if (targetIntervalMs <= 0) {
+        if (sleepTimerId) { clearTimeout(sleepTimerId); sleepTimerId = 0; }
+        if (!rafId) rafId = requestAnimationFrame(animate);
+        return;
+      }
+      // Pace ambient tier with setTimeout instead of 60Hz rAF spinning so Chromium compositor sleeps
+      const elapsedSinceLast = lastRenderMs > 0 ? (performance.now() - lastRenderMs) : targetIntervalMs;
+      const waitMs = Math.max(0, Math.floor(targetIntervalMs - elapsedSinceLast - 4));
+      if (waitMs >= 10) {
+        if (!sleepTimerId && !rafId) {
+          sleepTimerId = setTimeout(() => {
+            sleepTimerId = 0;
+            if (!renderSuspended && !document.hidden && !rafId) {
+              rafId = requestAnimationFrame(animate);
+            }
+          }, waitMs);
+        }
+      } else if (!rafId) {
+        rafId = requestAnimationFrame(animate);
+      }
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        if (activeGachaSpin) disposeGachaRevealResources();
+        if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+        if (sleepTimerId) { clearTimeout(sleepTimerId); sleepTimerId = 0; }
+      } else if (!renderSuspended && !rafId && !sleepTimerId) {
+        prevFrameMs = 0;
+        rafId = requestAnimationFrame(animate);
+      }
+    });
+
+    window.setFocusCalmMode = (flag) => {
+      focusCalmMode = Boolean(flag);
+      if (focusCalmMode) {
+        if (activeGachaSpin) disposeGachaRevealResources();
+        if (soloPlaySys) soloPlaySys.stopSoloAction();
+        if (dioramaSys) dioramaSys.stopDioramaInteraction();
+        playAnimation('Sit');
+      }
+      return focusCalmMode;
+    };
+
+    window.setRenderSuspended = (suspended) => {
+      renderSuspended = Boolean(suspended);
+      if (renderSuspended) {
+        if (activeGachaSpin) disposeGachaRevealResources();
+        if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+        if (sleepTimerId) { clearTimeout(sleepTimerId); sleepTimerId = 0; }
+      } else {
+        prevFrameMs = 0;
+        lastRenderMs = 0;
+        if (!rafId && !sleepTimerId) {
+          rafId = requestAnimationFrame(animate);
+        }
+      }
+      return renderSuspended;
+    };
+
+    window.setMicroToyActive = (active) => {
+      activeMicroToy = Boolean(active);
+      if (activeMicroToy) {
+        lastActiveMotionMs = performance.now();
+        wakeRenderLoopIfSleeping();
+      }
+      return activeMicroToy;
+    };
+
+    window.getPerformanceDiagnostics = () => {
+      const tier = getPowerTier();
+      const interval = getTargetFrameIntervalMs();
+      const targetFps = tier === 'suspended' ? 0 : (interval <= 0 ? 60 : Math.round(1000 / interval));
+      return {
+        renderedFrames,
+        powerPreference: 'low-power',
+        powerTier: tier,
+        targetFps,
+        targetIntervalMs: interval,
+        focusCalmMode,
+        maxTextureDim: 1024,
+        renderSuspended,
+        rafRunning: rafId !== 0 || sleepTimerId !== 0,
+        soloPlayLoaded: Boolean(soloPlaySys),
+        visitorLoaded: visitorModelName,
+        disposedResourceCount,
+        equippedHat: equippedHatKey,
+        equippedHatVariant,
+        campPropsCount: activeCampProps.length,
+        userScaleFactor,
+        charId: CHAR_ID,
+        sparklesActive: sparkles.length,
+        activeGachaSpin,
+        gachaVfxPoolSize: GACHA_VFX_POOL_SIZE,
+      };
+    };
+
     function animate(nowMs = performance.now()) {
-      requestAnimationFrame(animate);
+      rafId = 0;
+      if (renderSuspended) return;
       if (qaManualMode) {
         renderer.render(scene, camera);
+        scheduleNextRenderTick();
         return;
       }
       if (document.hidden) {
         prevFrameMs = 0;
+        scheduleNextRenderTick();
         return;
       }
 
-      const inCombatMode = Boolean(worldRpgSys && worldRpgSys.isCombatActive());
-      const targetIntervalMs = getTargetFrameIntervalMs(inCombatMode);
+      const tier = getPowerTier();
+      if (tier === 'active' || tier === 'ambient') {
+        if (tier === 'active' || locoSpeedPx > 3.5 || currentActionName !== 'Idle') {
+          lastActiveMotionMs = nowMs;
+        }
+      }
+      const targetIntervalMs = getTargetFrameIntervalMs();
       if (targetIntervalMs > 0 && lastRenderMs > 0 && (nowMs - lastRenderMs) < (targetIntervalMs - 1.5)) {
+        scheduleNextRenderTick();
         return;
       }
       lastRenderMs = nowMs;
 
       let dt = prevFrameMs > 0 ? (nowMs - prevFrameMs) * 0.001 : (targetIntervalMs > 0 ? targetIntervalMs * 0.001 : (1 / 60));
       prevFrameMs = nowMs;
-      dt = Math.max(0.004, Math.min(dt, 0.065));
+      dt = Math.max(0.004, Math.min(dt, 0.28));
       microLife.time += dt;
 
       // 0. Apply Stage Scale FIRST so matrixWorld, floor-clamp & shadow match the current frame
-      if (!inCombatMode) {
-        actionZoomMult = THREE.MathUtils.lerp(actionZoomMult, 1.0, 1.0 - Math.exp(-8.0 * dt));
-        const effScale = userScaleFactor * actionZoomMult;
-        stageGroup.scale.setScalar(effScale);
-        shadowPlane.scale.setScalar(effScale);
-        if (meadowStripMesh) meadowStripMesh.scale.setScalar(Math.max(0.32, effScale));
-      } else {
-        actionZoomMult = 1.0;
+      actionZoomMult = THREE.MathUtils.lerp(actionZoomMult, 1.0, 1.0 - Math.exp(-8.0 * dt));
+      const effScale = userScaleFactor * actionZoomMult;
+      stageGroup.scale.setScalar(effScale);
+      shadowPlane.scale.setScalar(effScale);
+      if (meadowStripMesh) meadowStripMesh.scale.setScalar(Math.max(0.32, effScale));
+      if (visitorStageGroup.visible) {
+        visitorStageGroup.scale.setScalar(Math.max(0.18, effScale));
       }
 
       // 1. Restore all procedural nodes to clean post-mixer state (zero drift)
@@ -7585,9 +8699,9 @@
         restorePostMixerStateFrom(partnerProceduralNodes);
       }
 
-      // 2. Advance AnimationMixer (sync smoothed locomotion cadence outside combat)
+      // 2. Advance AnimationMixer
       if (mixer) {
-        if (!inCombatMode && currentAction && (currentActionName === 'Walk' || currentActionName === 'Run')) {
+        if (currentAction && (currentActionName === 'Walk' || currentActionName === 'Run')) {
           let targetScale = 1.0;
           if (locoSpeedPx > 3.5) {
             const scaleNorm = Math.max(0.30, Math.min(2.2, userScaleFactor / 0.30));
@@ -7596,13 +8710,16 @@
           }
           locoTimeScale = THREE.MathUtils.lerp(locoTimeScale, targetScale, 1.0 - Math.exp(-6.0 * dt));
           currentAction.setEffectiveTimeScale(locoTimeScale);
-        } else if (!inCombatMode) {
+        } else {
           locoTimeScale = 1.0;
         }
         mixer.update(dt);
       }
       if (partnerStageGroup.visible && partnerMixer && partnerReady) {
         partnerMixer.update(dt);
+      }
+      if (visitorStageGroup.visible && visitorMixer) {
+        visitorMixer.update(dt);
       }
 
       // 3. Snapshot clean mixer pose
@@ -7628,34 +8745,31 @@
       // 5. Update alpha-cutout blinking, happy eyes, natural Idle/Speech mouth & blush
       updateFacialAndEyes(dt, microLife.time);
 
-      // 6. Advance solo-play / combat subsystems BEFORE matrix sync & shadow so pose + shadow stay locked
+      // 6. Advance solo-play & interactive corner diorama subsystems BEFORE matrix sync & shadow
       if (soloPlaySys) {
         soloPlaySys.updateSoloPlay(dt);
       }
-      if (worldRpgSys) {
-        worldRpgSys.updateWorldRPGDefense(dt, microLife.time);
+      if (dioramaSys) {
+        dioramaSys.updateDiorama(dt, microLife.time);
       }
+      campPropsSys.updateCampProps(microLife.time);
+      updateHatAura(microLife.time);
+      updateGachaVfxPool(dt);
 
-      // Sync world matrices once after ALL pose/solo/IK mutations so contact shadow, footprints, meadow & spider web read current-frame transforms
-      if (!inCombatMode || spiderSwingState.active) {
-        stageGroup.updateMatrixWorld(true);
-      }
+      stageGroup.updateMatrixWorld(true);
       if (partnerStageGroup.visible) {
         partnerStageGroup.updateMatrixWorld(true);
       }
 
-      // Smooth desktop scroll velocity once per frame so sparkles, meadow ribbon, and footprints move seamlessly together
       const rawScroll = getGroundDesktopScrollVel();
       const scrollBlend = 1.0 - Math.exp(-16.0 * dt);
       smoothScrollVx += (rawScroll.vx - smoothScrollVx) * scrollBlend;
       smoothScrollVy += (rawScroll.vy - smoothScrollVy) * scrollBlend;
       smoothScrollVz += (rawScroll.vz - smoothScrollVz) * scrollBlend;
 
-      // 7. Update dual-foot soft contact shadow & sparkles
       updateContactShadow();
       updateSparkles(dt);
 
-      // 8. Scale-normalized Meadow Grass Strip & rising-edge Footprints
       const groundY = stageGroup.position.y;
       const sY = Math.max(0.05, stageGroup.scale.y);
       if (meadowStripMesh && meadowStripMesh.visible && meadowUniforms.uVisible.value > 0.01) {
@@ -7675,7 +8789,6 @@
       const isWalkingOrRunning = (currentActionName === 'Walk' || currentActionName === 'Run');
       if (
         stepDetector.trailEnabled
-        && !inCombatMode
         && !dragState.active
         && !fallState.active
         && (isWalkingOrRunning || locoSpeedPx > 8.0)
@@ -7724,8 +8837,6 @@
       updateFootprintsAndGrass(dt, groundY);
       updateEmotes(dt);
 
-      // 9. Active Special Feature Real-Time Render Updates
-      // Desktop SpiderWebOverlay renders the single thin dark silk web; keep legacy 3D web hidden to prevent duplicate webs!
       rainbowWebLine.visible = false;
       webAnchorMesh.visible = false;
 
@@ -7758,10 +8869,11 @@
           setTimeout(initDeferredSubsystems, 0);
         }
       }
+      scheduleNextRenderTick();
     }
 
     loadPpongModel().then(() => {
-      requestAnimationFrame(animate);
+      rafId = requestAnimationFrame(animate);
     });
   </script>
 </body>

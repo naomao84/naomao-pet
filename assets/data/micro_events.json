@@ -1,0 +1,401 @@
+[
+  {
+    "id": "midnight_bean_leak",
+    "icon": "☕",
+    "title": "탕비실 마법 원두 유출",
+    "prompt": "탕비실 찬장 틈에서 황금빛 에스프레소 향기가 솔솔 새어 나와요! 어떻게 할까요?",
+    "choices": [
+      {
+        "id": "brew_double",
+        "label": "더블 샷으로 바로 추출해 마신다",
+        "hint": "카페인+16 · 별조각+1 · 골드+45G",
+        "personality_delta": {"caffeine": 16, "dreamer": -3},
+        "rewards": {"gold": 45, "star_shards": 1},
+        "unlock_prop": "warm_teacup",
+        "reaction": {"action": "Jump", "emotion": "excited", "speech": "크으~ 눈이 번쩍 뜨이는 황금 크레마 맛이에요!! ☕⚡"}
+      },
+      {
+        "id": "catalog_aroma",
+        "label": "원두 산지와 로스팅 노트를 기록한다",
+        "hint": "기록가+16 · 설계도+1",
+        "personality_delta": {"archivist": 16, "caffeine": 4},
+        "rewards": {"blueprints": 1, "gold": 25},
+        "reaction": {"action": "Curious", "emotion": "proud", "speech": "원두 향미 노트를 도감 14페이지에 꼼꼼히 적어뒀어요! 📚✨"}
+      },
+      {
+        "id": "pack_for_5pm",
+        "label": "퇴근 후 홈카페용으로 곱게 포장한다",
+        "hint": "칼퇴수호+15 · 별조각+1",
+        "personality_delta": {"clockout_guardian": 15},
+        "rewards": {"star_shards": 1, "gold": 30},
+        "reaction": {"action": "HappySpin", "emotion": "happy", "speech": "퇴근하고 여유롭게 마실 생각에 벌써 발걸음이 가벼워요! ⏰🎵"}
+      }
+    ]
+  },
+  {
+    "id": "flying_postit_swarm",
+    "icon": "🗒️",
+    "title": "날아다니는 포스트잇 떼",
+    "prompt": "창바람을 타고 형광 포스트잇 뭉치가 책상 위를 맴돌고 있어요!",
+    "choices": [
+      {
+        "id": "sort_by_color",
+        "label": "색깔과 날짜순으로 인덱스 정리한다",
+        "hint": "기록가+15 · 설계도+1",
+        "personality_delta": {"archivist": 15},
+        "rewards": {"blueprints": 1, "gold": 35},
+        "reaction": {"action": "Proud", "emotion": "proud", "speech": "완벽한 색인 정리 완료! 메모 하나도 놓치지 않을 거예요 📚"}
+      },
+      {
+        "id": "fold_cranes",
+        "label": "예쁜 종이학으로 접어 창가에 띄운다",
+        "hint": "몽상가+15 · 별조각+1",
+        "personality_delta": {"dreamer": 15, "archivist": -2},
+        "rewards": {"star_shards": 1, "gold": 25},
+        "reaction": {"action": "Love", "emotion": "loving", "speech": "바람 타고 날아가는 종이학에 작은 소원을 담았어요 🌙✨"}
+      }
+    ]
+  },
+  {
+    "id": "clocktower_shortcut",
+    "icon": "⏰",
+    "title": "5시 시계탑의 비밀 지름길",
+    "prompt": "벽시계 뒤편에서 작은 황금 톱니바퀴 문이 반짝이며 열렸어요!",
+    "choices": [
+      {
+        "id": "oil_clockwork",
+        "label": "시계 바늘이 칼퇴를 가리키도록 기름칠한다",
+        "hint": "칼퇴수호+18 · 별조각+1",
+        "personality_delta": {"clockout_guardian": 18},
+        "rewards": {"star_shards": 1, "gold": 40},
+        "reaction": {"action": "HappySpin", "emotion": "proud", "speech": "시계탑 윤활 완료! 오늘도 5시 정각 사수합니다! ⏰🛡️"}
+      },
+      {
+        "id": "sketch_gears",
+        "label": "고대 톱니 구조를 설계도에 옮겨 그린다",
+        "hint": "기록가+14 · 설계도+1",
+        "personality_delta": {"archivist": 14, "clockout_guardian": 4},
+        "rewards": {"blueprints": 1, "gold": 30},
+        "reaction": {"action": "Curious", "emotion": "curious", "speech": "이 톱니 비율, 디오라마 가구 제작에 써먹을 수 있겠어요! 📜"}
+      }
+    ]
+  },
+  {
+    "id": "dust_fairy_trade",
+    "icon": "✨",
+    "title": "먼지 요정의 반짝 거래",
+    "prompt": "모니터 뒤에서 반짝이는 모자를 쓴 먼지 요정이 보따리를 내밀었어요!",
+    "choices": [
+      {
+        "id": "trade_shimmer",
+        "label": "별가루 이야기를 듣고 보따리를 교환한다",
+        "hint": "몽상가+15 · 별조각+1",
+        "personality_delta": {"dreamer": 15},
+        "rewards": {"star_shards": 1, "gold": 35},
+        "rare_stone": "starlight_opal",
+        "reaction": {"action": "Shy", "emotion": "happy", "speech": "먼지 요정이 밤하늘 오팔 조각을 선물로 줬어요! 🔮🌙"}
+      },
+      {
+        "id": "sweep_and_receipt",
+        "label": "모니터 뒤를 청소해 주고 영수증을 받는다",
+        "hint": "기록가+12 · 칼퇴수호+6 · 골드+55G",
+        "personality_delta": {"archivist": 12, "clockout_guardian": 6},
+        "rewards": {"gold": 55, "blueprints": 1},
+        "reaction": {"action": "Wave", "emotion": "proud", "speech": "깨끗한 책상과 깔끔한 정산! 일석이조네요 ✨"}
+      }
+    ]
+  },
+  {
+    "id": "ancient_keycap_dig",
+    "icon": "⌨️",
+    "title": "고대 기계식 키캡 발굴",
+    "prompt": "키보드 틈새에서 은은한 호박빛이 도는 전설의 키캡이 톡 튀어나왔어요!",
+    "choices": [
+      {
+        "id": "turbo_typing",
+        "label": "바로 끼우고 신나게 타건 테스트를 한다",
+        "hint": "카페인+16 · 골드+50G",
+        "personality_delta": {"caffeine": 16},
+        "rewards": {"gold": 50, "star_shards": 1},
+        "reaction": {"action": "Dance", "emotion": "excited", "speech": "도각도각 경쾌한 타건감에 아드레날린이 솟구쳐요!! ⚡🎹"}
+      },
+      {
+        "id": "preserve_keycap",
+        "label": "제작 연도를 추정해 보물함에 보관한다",
+        "hint": "기록가+16 · 설계도+1",
+        "personality_delta": {"archivist": 16},
+        "rewards": {"blueprints": 1, "gold": 30},
+        "rare_stone": "crystal_quartz",
+        "reaction": {"action": "Curious", "emotion": "curious", "speech": "1990년대 장인의 숨결이 느껴지는 아티팩트예요 📚💎"}
+      }
+    ]
+  },
+  {
+    "id": "cloud_hammock_breeze",
+    "icon": "☁️",
+    "title": "창가 구름 해먹 바람",
+    "prompt": "오후 햇살과 함께 창틀에 포근한 뭉게구름 바람이 불어왔어요.",
+    "choices": [
+      {
+        "id": "daydream_breeze",
+        "label": "구름 모양을 보며 10초간 멍때린다",
+        "hint": "몽상가+17 · 기분+8",
+        "personality_delta": {"dreamer": 17},
+        "rewards": {"mood_boost": 8, "star_shards": 1},
+        "unlock_diorama": "cozy_hammock",
+        "reaction": {"action": "Sleepy", "emotion": "loving", "speech": "저기 강아지 모양 구름이 지나가요... 코너에 해먹도 들여놓자! ☁️🌙"}
+      },
+      {
+        "id": "stretch_for_clockout",
+        "label": "기지개를 쭉 펴고 퇴근 카운트를 확인한다",
+        "hint": "칼퇴수호+15 · 골드+40G",
+        "personality_delta": {"clockout_guardian": 15},
+        "rewards": {"gold": 40, "star_shards": 1},
+        "reaction": {"action": "Stretch", "emotion": "happy", "speech": "으쌰~ 스트레칭 한 번으로 남은 근무시간도 가뿐하게! ⏰💪"}
+      }
+    ]
+  },
+  {
+    "id": "excel_labyrinth_compass",
+    "icon": "🧭",
+    "title": "엑셀 미궁의 나침반",
+    "prompt": "수만 번째 셀 너머로 길을 잃지 않게 도와주는 반짝이는 황동 나침반을 찾았어요!",
+    "choices": [
+      {
+        "id": "map_sheets",
+        "label": "모든 시트 경로를 한눈에 정리한다",
+        "hint": "기록가+16 · 설계도+1",
+        "personality_delta": {"archivist": 16},
+        "rewards": {"blueprints": 1, "gold": 35},
+        "reaction": {"action": "Proud", "emotion": "proud", "speech": "수식 오류 제로! 나침반이 완벽한 경로를 안내했어요 🧭📚"}
+      },
+      {
+        "id": "point_home_exit",
+        "label": "나침반을 집 방향(퇴근)으로 고정한다",
+        "hint": "칼퇴수호+16 · 별조각+1",
+        "personality_delta": {"clockout_guardian": 16},
+        "rewards": {"star_shards": 1, "gold": 35},
+        "reaction": {"action": "Wave", "emotion": "happy", "speech": "바늘이 흔들림 없이 포근한 우리 집을 가리키고 있어요! 🏡⏰"}
+      }
+    ]
+  },
+  {
+    "id": "starlight_ink_bottle",
+    "icon": "🖋️",
+    "title": "별빛 만년필 잉크병",
+    "prompt": "밤하늘 은하수를 병에 담은 듯 반짝이는 푸른 잉크병이 굴러왔어요.",
+    "choices": [
+      {
+        "id": "write_diary",
+        "label": "오늘의 기억과 감사를 한 줄 적는다",
+        "hint": "기록가+14 · 몽상가+6 · 설계도+1",
+        "personality_delta": {"archivist": 14, "dreamer": 6},
+        "rewards": {"blueprints": 1, "star_shards": 1},
+        "reaction": {"action": "Love", "emotion": "loving", "speech": "종이 위에서 잉크가 작은 별처럼 반짝여요 🖋️✨"}
+      },
+      {
+        "id": "paint_constellation",
+        "label": "공중에 상상의 별자리를 그려 본다",
+        "hint": "몽상가+16 · 별조각+1",
+        "personality_delta": {"dreamer": 16},
+        "rewards": {"star_shards": 1, "gold": 30},
+        "reaction": {"action": "HappySpin", "emotion": "excited", "speech": "나만의 작은 은하수가 책상 위에 펼쳐졌어요! 🌌🌙"}
+      }
+    ]
+  },
+  {
+    "id": "pantry_last_cookie",
+    "icon": "🍪",
+    "title": "탕비실 마지막 수제 쿠키",
+    "prompt": "접시 위에 초코칩이 콕 박힌 마지막 수제 쿠키 1개가 놓여 있어요!",
+    "choices": [
+      {
+        "id": "pair_with_espresso",
+        "label": "진한 아메리카노와 함께 에너지 폭발!",
+        "hint": "카페인+15 · 간식+1 · 골드+40G",
+        "personality_delta": {"caffeine": 15},
+        "rewards": {"snacks": 1, "gold": 40},
+        "reaction": {"action": "Snack", "emotion": "excited", "speech": "달콤한 쿠키 + 쓴 커피 = 무적의 오후 집중 버프!! ☕🍪"}
+      },
+      {
+        "id": "share_half_partner",
+        "label": "반으로 딱 나눠서 친구랑 나눠 먹는다",
+        "hint": "칼퇴수호+10 · 몽상가+8 · 기분+8",
+        "personality_delta": {"clockout_guardian": 10, "dreamer": 8},
+        "rewards": {"mood_boost": 8, "star_shards": 1},
+        "reaction": {"action": "Love", "emotion": "loving", "speech": "나눠 먹으니 달콤함이 두 배가 되었어요! 💕🍪"}
+      }
+    ]
+  },
+  {
+    "id": "raindrop_music_box",
+    "icon": "🎶",
+    "title": "빗방울 창틀 오르골",
+    "prompt": "창밖 빗방울 리듬에 맞춰 작은 태엽 오르골이 저절로 맑은 멜로디를 연주해요.",
+    "choices": [
+      {
+        "id": "listen_rain_melody",
+        "label": "눈을 감고 오르골 선율에 잠긴다",
+        "hint": "몽상가+17 · 기분+6 · 별조각+1",
+        "personality_delta": {"dreamer": 17},
+        "rewards": {"mood_boost": 6, "star_shards": 1},
+        "unlock_prop": "music_box",
+        "reaction": {"action": "Dance", "emotion": "loving", "speech": "빗소리 화음에 맞춰 살랑살랑 춤추고 싶어져요 🎶🌧️"}
+      },
+      {
+        "id": "speed_tempo_beat",
+        "label": "태엽을 2배 빠르게 감아 신나게 리듬 탄다",
+        "hint": "카페인+14 · 골드+45G",
+        "personality_delta": {"caffeine": 14},
+        "rewards": {"gold": 45, "star_shards": 1},
+        "reaction": {"action": "HappySpin", "emotion": "excited", "speech": "비트 업! 업무 템포도 경쾌하게 올라가요!! 🎧⚡"}
+      }
+    ]
+  },
+  {
+    "id": "forgotten_blueprint_tube",
+    "icon": "📜",
+    "title": "책상 밑 잊힌 설계도 통",
+    "prompt": "오래된 가죽 도면 통에서 코너 가구 제작법이 적힌 양피지가 나왔어요!",
+    "choices": [
+      {
+        "id": "restore_blueprint",
+        "label": "조심스레 펴서 보수하고 복원한다",
+        "hint": "기록가+16 · 설계도+2",
+        "personality_delta": {"archivist": 16},
+        "rewards": {"blueprints": 2, "gold": 25},
+        "reaction": {"action": "Proud", "emotion": "proud", "speech": "설계도 2장 완벽 복원! 이제 멋진 가구를 만들 수 있어요! 📜✨"}
+      },
+      {
+        "id": "build_after_work",
+        "label": "칼퇴 후 공방 프로젝트로 예약해 둔다",
+        "hint": "칼퇴수호+15 · 설계도+1 · 별조각+1",
+        "personality_delta": {"clockout_guardian": 15},
+        "rewards": {"blueprints": 1, "star_shards": 1},
+        "reaction": {"action": "Wave", "emotion": "happy", "speech": "일할 땐 일하고 퇴근 후엔 공방 놀이! 완벽한 워라밸이에요 ⏰🛠️"}
+      }
+    ]
+  },
+  {
+    "id": "friday_sunset_portal",
+    "icon": "🌅",
+    "title": "노을빛 칼퇴 차원문",
+    "prompt": "작업표시줄 끝에 따뜻한 노을빛이 감도는 작은 차원문이 10초간 열렸어요!",
+    "choices": [
+      {
+        "id": "cheer_clockout",
+        "label": "칼퇴 요정들에게 응원 배지를 받는다",
+        "hint": "칼퇴수호+18 · 별조각+1 · 골드+45G",
+        "personality_delta": {"clockout_guardian": 18},
+        "rewards": {"star_shards": 1, "gold": 45},
+        "reaction": {"action": "HappySpin", "emotion": "excited", "speech": "야근 금지 결계 가동! 오늘도 무사 퇴근 응원합니다!! 🌅🛡️"}
+      },
+      {
+        "id": "peek_sunset_world",
+        "label": "노을 너머 동화 숲 풍경을 스케치한다",
+        "hint": "몽상가+14 · 설계도+1",
+        "personality_delta": {"dreamer": 14, "archivist": 4},
+        "rewards": {"blueprints": 1, "gold": 35},
+        "reaction": {"action": "Curious", "emotion": "loving", "speech": "분홍빛 하늘 아래 작은 호수가 보였어요 🌅🌙"}
+      }
+    ]
+  },
+  {
+    "id": "warm_mug_spirit",
+    "icon": "🫖",
+    "title": "온기 머그잔 정령",
+    "prompt": "김이 모락모락 나는 머그잔 속에서 작은 찻잎 정령이 고개를 내밀었어요!",
+    "choices": [
+      {
+        "id": "pour_espresso_shot",
+        "label": "에스프레소 머신 부스트 레시피를 물어본다",
+        "hint": "카페인+16 · 골드+40G",
+        "personality_delta": {"caffeine": 16},
+        "rewards": {"gold": 40, "star_shards": 1},
+        "unlock_diorama": "espresso_station",
+        "reaction": {"action": "Jump", "emotion": "excited", "speech": "황금 크레마 비법 전수 완료! 커피머신도 바로 써볼 수 있어요! ☕✨"}
+      },
+      {
+        "id": "sip_calm_tea",
+        "label": "은은한 캐모마일 차를 같이 마신다",
+        "hint": "몽상가+12 · 칼퇴수호+6 · 기분+7",
+        "personality_delta": {"dreamer": 12, "clockout_guardian": 6},
+        "rewards": {"mood_boost": 7, "star_shards": 1},
+        "reaction": {"action": "Love", "emotion": "happy", "speech": "따뜻한 온기가 온몸에 퍼져서 마음이 평온해져요 🍵🌿"}
+      }
+    ]
+  },
+  {
+    "id": "paperclip_constellation",
+    "icon": "📎",
+    "title": "클립 별자리 지도",
+    "prompt": "자석 위에 모인 은빛 클립들이 밤하늘의 작은 북두칠성 모양을 이루었어요!",
+    "choices": [
+      {
+        "id": "index_star_map",
+        "label": "별자리 좌표를 측정해 천문 노트에 붙인다",
+        "hint": "기록가+15 · 설계도+1",
+        "personality_delta": {"archivist": 15, "dreamer": 4},
+        "rewards": {"blueprints": 1, "star_shards": 1},
+        "reaction": {"action": "Curious", "emotion": "curious", "speech": "오피스 천문학 제1장: 클립 자리 관측 성공! 📎🔭"}
+      },
+      {
+        "id": "wish_on_clips",
+        "label": "반짝이는 클립 별자리에 작은 소원을 빈다",
+        "hint": "몽상가+16 · 별조각+1",
+        "personality_delta": {"dreamer": 16},
+        "rewards": {"star_shards": 1, "gold": 35},
+        "reaction": {"action": "Shy", "emotion": "loving", "speech": "우리 모두가 편안하고 행복한 하루가 되길 빌었어요 🌙✨"}
+      }
+    ]
+  },
+  {
+    "id": "silent_hourglass",
+    "icon": "⏳",
+    "title": "무음 집중 모래시계",
+    "prompt": "초록빛 모래가 조용히 떨어지는 수정 모래시계가 책상 위에 나타났어요.",
+    "choices": [
+      {
+        "id": "sprint_focus",
+        "label": "모래가 다 떨어지기 전까지 전력 집중!",
+        "hint": "카페인+14 · 기록가+6 · 골드+50G",
+        "personality_delta": {"caffeine": 14, "archivist": 6},
+        "rewards": {"gold": 50, "star_shards": 1},
+        "reaction": {"action": "Proud", "emotion": "proud", "speech": "초집중 스프린트 성공!! 오늘 효율 최고치 찍었어요! ⚡⏳"}
+      },
+      {
+        "id": "pace_to_finish",
+        "label": "일정한 호흡으로 무리 없이 마무리한다",
+        "hint": "칼퇴수호+16 · 설계도+1",
+        "personality_delta": {"clockout_guardian": 16},
+        "rewards": {"blueprints": 1, "gold": 35},
+        "reaction": {"action": "Stretch", "emotion": "happy", "speech": "꾸준함이 제일 강력해요! 정시 마감 순항 중~ ⏰🌿"}
+      }
+    ]
+  },
+  {
+    "id": "rooftop_observatory_key",
+    "icon": "🔭",
+    "title": "옥상 비밀 관측소 열쇠",
+    "prompt": "바람에 실려 온 작은 황동 열쇠에 '코너 별빛 관측소'라고 적혀 있어요!",
+    "choices": [
+      {
+        "id": "unlock_star_view",
+        "label": "별빛 관측 일지를 쓰고 망원경을 손본다",
+        "hint": "몽상가+12 · 기록가+10 · 별조각+1",
+        "personality_delta": {"dreamer": 12, "archivist": 10},
+        "rewards": {"star_shards": 1, "blueprints": 1},
+        "unlock_diorama": "corner_telescope",
+        "reaction": {"action": "Curious", "emotion": "excited", "speech": "코너 망원경 준비 완료! 밤하늘 별똥별 보러 가요! 🔭✨"}
+      },
+      {
+        "id": "espresso_night_watch",
+        "label": "따뜻한 모카 한 잔 들고 야경을 감상한다",
+        "hint": "카페인+12 · 칼퇴수호+8 · 골드+50G",
+        "personality_delta": {"caffeine": 12, "clockout_guardian": 8},
+        "rewards": {"gold": 50, "star_shards": 1},
+        "reaction": {"action": "Wave", "emotion": "happy", "speech": "반짝이는 도시 불빛이랑 커피 향기가 최고예요! ☕🌃"}
+      }
+    ]
+  }
+]

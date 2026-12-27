@@ -86,13 +86,15 @@ class AlarmItem:
 
 class AlarmManager(QObject):
     alarm_triggered = pyqtSignal(str, str, str)  # alarm_id, label, time_str
+    upcoming_alarm_warning = pyqtSignal(str, str, int)  # alarm_id, label, minutes_left
+    alarm_acknowledged = pyqtSignal(str, str)  # alarm_id, label
     alarms_changed = pyqtSignal()
 
     def __init__(self, parent: Optional[QObject] = None) -> None:
         super().__init__(parent)
         self._alarms: Dict[str, AlarmItem] = {}
         self._check_timer = QTimer(self)
-        self._check_timer.setInterval(1500)  # Check every 1500ms
+        self._check_timer.setInterval(2000)  # Check every 2000ms
         self._check_timer.timeout.connect(self._check_alarms)
         self._check_timer.start()
 
@@ -177,9 +179,21 @@ class AlarmManager(QObject):
         item.is_snoozed = True
         return item
 
+    def acknowledge_alarm(self, alarm_id: str, label: str = "") -> dict[str, Any]:
+        payload = {"alarm_id": str(alarm_id or ""), "label": str(label or "알람")}
+        self.alarm_acknowledged.emit(payload["alarm_id"], payload["label"])
+        return payload
+
     def _check_alarms(self) -> None:
+        if not self._alarms:
+            return
         now = time.time()
         for alarm_id, item in list(self._alarms.items()):
+            rem = item.trigger_timestamp - now
+            if not item.triggered and 0.0 < rem <= 600.0 and not getattr(item, "pre_warned", False):
+                item.pre_warned = True
+                mins = max(1, int(round(rem / 60.0)))
+                self.upcoming_alarm_warning.emit(item.alarm_id, item.label, mins)
             if not item.triggered and now >= item.trigger_timestamp:
                 item.triggered = True
                 del self._alarms[alarm_id]

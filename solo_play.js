@@ -39,7 +39,7 @@ export function createSoloPlaySubsystem(ctx) {
 
   // ------------------------------------------------------- sprite textures (with LRU cap)
   const texCache = new Map();
-  const MAX_TEX_CACHE = 96;
+  const MAX_TEX_CACHE = 32;
   function textTexture(text, color = '#ffffff', fontPx = 88, bgPill = false) {
     const key = `${text}|${color}|${fontPx}|${bgPill ? 1 : 0}`;
     if (texCache.has(key)) {
@@ -878,6 +878,7 @@ export function createSoloPlaySubsystem(ctx) {
     };
     register(key, {
       title: cfg.title, skill: cfg.skill, speech: cfg.speech,
+      unlockRequired: Boolean(cfg.unlockRequired),
       build(g) { const r = new THREE.Group(); g.add(r); const p = cfg.build ? cfg.build(r) : {}; p.__root = r; if (p.held) { r.remove(p.held); g.add(p.held); } return p; },
       start(p) { p.__root.scale.setScalar(0.01); p.__beat = -1; p.__b = false; cfg.start && cfg.start(p); },
       phases: TEMPLATES[cfg.tmpl](c),
@@ -963,26 +964,420 @@ export function createSoloPlaySubsystem(ctx) {
     climax() { floatEmoji('💡', 0, 1.6, 0.2, { size: 0.25 }); } });
   simple('sleeping', { tmpl: 'F', droop: 0.5, title: '💤 꿀잠 낮잠', skill: '휴식', speech: '새근새근... 10분만 충전할게요 💤', icon: '💤', items: ['기력 완전 회복', '달콤한 꿈', '꿀잠 보너스'], xp: 10, beatFx: ['Z', 'z', '💤'],
     build(r) { const pillow = mesh(new THREE.BoxGeometry(0.4, 0.1, 0.25), mat(0xe0e7ff, 0.9), 0, 0.05, 0.1); r.add(pillow); const cap = mesh(new THREE.ConeGeometry(0.17, 0.32, 14), mat(0x3b82f6, 0.7), 0.05, 1.5, 0); cap.rotation.z = -0.4; r.add(cap); return {}; } });
+  simple('idle_dig', { tmpl: 'A', title: '🪴 보물 발굴', skill: '수집', speech: '바탕화면 구석에서 보물을 발굴했어요! ✨', icon: '📦', items: ['수상한 상자', '잃어버린 쪽지', '반짝이는 조각'], xp: 16, fxColor: 0xfacc15, beatFx: ['✨', '📦', '💌'],
+    build(r) { const mound = mesh(new THREE.ConeGeometry(0.28, 0.14, 12), mat(0x92400e, 0.9), 0, 0.07, 0.35); const spade = mesh(new THREE.BoxGeometry(0.06, 0.36, 0.04), mat(0xd97706, 0.6), 0.18, 0.55, 0.25); r.add(mound, spade); return { mound, spade }; },
+    work(p, k, t) { p.spade.rotation.x = Math.sin(t * 9) * 0.45; },
+    climax() { burst(0, 0.35, 0.35, 0xfacc15, 10); floatEmoji('📦', 0, 1.0, 0.35, { size: 0.28 }); } });
+  simple('meeting_flag', { tmpl: 'B', title: '🚩 일정 응원 깃발', skill: '오피스', speech: '잠시 뒤 일정이 있어요! 파이팅 깃발! 🚩', icon: '🚩', items: ['일정 체크', '집중 부스트'], xp: 12, fxColor: 0x38bdf8, beatFx: ['🚩', '⏰', '✨'],
+    build(r) { const pole = mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.65, 8), mat(0xe2e8f0, 0.4), 0.28, 0.75, 0.15); const flag = mesh(new THREE.BoxGeometry(0.26, 0.16, 0.02), mat(0xf97316, 0.6), 0.41, 0.98, 0.15); r.add(pole, flag); return { pole, flag }; },
+    work(p, k, t) { p.pole.rotation.z = Math.sin(t * 7) * 0.22; p.flag.rotation.z = Math.sin(t * 7) * 0.22; } });
+  simple('craft_prop', { tmpl: 'E', title: '🧶 3D 소품 공방', skill: '공예', speech: '반짝이는 조각으로 새 소품을 조립했어요! 🧶', icon: '🧶', items: ['캠프 소품', '모자 원단'], xp: 20, fxColor: 0xf472b6, beatFx: ['🧶', '✨', '🎨'],
+    build(r) { const box = mesh(new THREE.BoxGeometry(0.26, 0.18, 0.22), mat(0xfbbf24, 0.55), 0, 0.48, 0.34); r.add(box); return { box }; },
+    work(p, k, t) { p.box.rotation.y = t * 2.5; },
+    climax() { burst(0, 0.55, 0.34, 0xf472b6, 12); } });
+
+  // =====================================================================
+  // 10 UNLOCKABLE 3D INTERACTION MOTIONS (gacha/functional.py contract)
+  // =====================================================================
+  const UNLOCKABLE_MOTION_KEYS = [
+    'starlight_waltz',
+    'cloud_hammock',
+    'moon_pond_fish',
+    'kalimba_serenade',
+    'origami_crane',
+    'tea_ceremony',
+    'firefly_jar',
+    'prism_campfire',
+    'aurora_lantern',
+    'crown_parade',
+  ];
+
+  // 1. starlight_waltz (6.5s, register())
+  register('starlight_waltz', {
+    title: '✨ 별빛 왈츠', skill: '무용', speech: '별빛 고리를 따라 우아하게 한 박자, 두 박자~ ✨',
+    unlockRequired: true,
+    build(g) {
+      const ringObj = new THREE.Group();
+      const starRing = mesh(new THREE.TorusGeometry(0.46, 0.018, 6, 20), glow(0xfef08a, 0.82), 0, 0.12, 0);
+      starRing.rotation.x = Math.PI / 2;
+      ringObj.add(starRing);
+      const stars = [];
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2;
+        const st = mesh(new THREE.OctahedronGeometry(0.045, 0), glow(i % 2 === 0 ? 0xfbbf24 : 0x38bdf8, 0.9), Math.cos(a) * 0.46, 0.24, Math.sin(a) * 0.46);
+        ringObj.add(st);
+        stars.push(st);
+      }
+      g.add(ringObj);
+      return { ringObj, stars };
+    },
+    start(p) { p.ringObj.scale.setScalar(0.01); },
+    phases: [
+      { name: 'intro', dur: 1.0, anim: 'Idle', update(p, k) { p.ringObj.scale.setScalar(Math.max(0.01, outBack(k))); P.arms(0.6, 0.5, 0.4); } },
+      { name: 'waltz', dur: 3.5, anim: 'HappySpin', update(p, k, t) {
+        p.ringObj.rotation.y = t * 2.2;
+        const step = Math.sin(t * 4.2);
+        P.armR(0.8 + step * 0.45, 0.5, 0.4);
+        P.armL(0.8 - step * 0.45, 0.5, 0.4);
+        P.set('hips', 0, step * 0.18, step * 0.08);
+        characterPivot.position.y = Math.abs(step) * 0.06;
+        if (Math.random() < 0.18) burst(rand(-0.35, 0.35), 0.5, rand(-0.2, 0.3), 0xfef08a, 1, 0.7, { max: 0.5 });
+      } },
+      { name: 'finale', dur: 1.4, anim: 'Proud', enter() { ring(0, 0.08, 0, 0xfbbf24, { size: 1.5 }); burst(0, 0.65, 0.1, 0x38bdf8, 16, 1.4); grantReward(S, '✨', '별빛 스텝 기록', 25); },
+        update(p, k, t) { p.ringObj.rotation.y = t * 3.0; P.arms(1.8, 0.2, 0.3); } },
+      { name: 'exit', dur: 0.6, anim: 'Idle', update(p, k) { p.ringObj.scale.setScalar(Math.max(0.01, 1 - smooth(k))); } },
+    ],
+  });
+
+  // 2. cloud_hammock (8.0s, simple F)
+  simple('cloud_hammock', {
+    tmpl: 'F', droop: 0.45, unlockRequired: true,
+    title: '☁️ 구름 해먹 낮잠', skill: '휴식', speech: '폭신한 구름 해먹에서 흔들흔들 낮잠 타임... ☁️',
+    icon: '☁️', items: ['구름 조각', '포근한 낮잠 꿈', '하늘빛 휴식'], xp: 18, fxColor: 0xbae6fd, beatFx: ['Z', 'z', '☁️', '💤'],
+    build(r) {
+      const sling = new THREE.Group();
+      const cloudMat = mat(0xe0f2fe, 0.6, 0.05, { transparent: true, opacity: 0.82 });
+      const bed = mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.56, 10, 1, false, 0, Math.PI), cloudMat, 0, 0.18, 0.12);
+      bed.rotation.z = Math.PI / 2;
+      bed.rotation.x = Math.PI / 2;
+      const pL = mesh(new THREE.SphereGeometry(0.11, 8, 6), cloudMat, -0.26, 0.24, 0.12);
+      const pR = mesh(new THREE.SphereGeometry(0.11, 8, 6), cloudMat, 0.26, 0.24, 0.12);
+      sling.add(bed, pL, pR);
+      r.add(sling);
+      return { sling };
+    },
+    work(p, k, t) { p.sling.rotation.z = Math.sin(t * 1.6) * 0.14; },
+  });
+
+  // 3. moon_pond_fish (7.5s, register())
+  register('moon_pond_fish', {
+    title: '🌙 달빛 연못 낚시', skill: '낚시', speech: '달빛 비치는 연못에 찌를 띄워볼게요 🌙🎣',
+    unlockRequired: true,
+    build(g) {
+      const pondGrp = new THREE.Group();
+      const water = mesh(new THREE.CircleGeometry(0.38, 16), mat(0x1d4ed8, 0.18, 0.15, { emissive: 0x1e3a8a, emissiveIntensity: 0.45, transparent: true, opacity: 0.8 }), 0.48, 0.015, 0.34);
+      water.rotation.x = -Math.PI / 2;
+      const moon = mesh(new THREE.CircleGeometry(0.11, 12), glow(0xfef08a, 0.9), 0.48, 0.02, 0.34);
+      moon.rotation.x = -Math.PI / 2;
+      const rod = new THREE.Group();
+      rod.add(mesh(new THREE.CylinderGeometry(0.008, 0.015, 0.76, 6), mat(0x92400e, 0.6), 0, 0.38, 0));
+      const bob = mesh(new THREE.SphereGeometry(0.03, 8, 6), glow(0x38bdf8, 0.9), 0.48, 0.05, 0.34);
+      pondGrp.add(water, moon, bob);
+      g.add(pondGrp, rod);
+      return { pondGrp, rod, bob, h: new THREE.Vector3() };
+    },
+    start(p) { p.pondGrp.scale.setScalar(0.01); p.rod.visible = true; },
+    phases: [
+      { name: 'cast', dur: 1.1, anim: 'Idle', update(p, k) { p.pondGrp.scale.setScalar(Math.max(0.01, outBack(k))); P.armR(0.7, 0.8, 0.5); } },
+      { name: 'wait', dur: 3.0, anim: 'Idle', update(p, k, t) { p.bob.position.y = 0.045 + Math.sin(t * 3.5) * 0.018; P.armR(0.25, 0.85, 0.5); P.head(0.15, 0.25); } },
+      { name: 'strike', dur: 1.4, anim: 'Jump', enter() {
+        hitStop(0.08);
+        ring(0.48, 0.04, 0.34, 0x38bdf8, { size: 1.5 });
+        burst(0.48, 0.16, 0.34, 0xbae6fd, 18, 1.5, { up: 1.6 });
+        floatEmoji('🐟', 0.48, 0.65, 0.34, { size: 0.26, max: 1.2 });
+      }, update(p, k) { P.armR(1.6, 0.5, 0.4); p.bob.position.y = 0.05 + Math.sin(k * Math.PI) * 0.45; } },
+      { name: 'reward', dur: 1.4, anim: 'Proud', enter() { grantReward(S, '🐟', pick(['달빛 잉어', '별빛 송사리', '은하 비단잉어']), 28); }, update() { P.arms(1.7, 0.3); } },
+      { name: 'exit', dur: 0.6, anim: 'Idle', update(p, k) { p.pondGrp.scale.setScalar(Math.max(0.01, 1 - smooth(k))); p.rod.visible = k < 0.7; } },
+    ],
+    frame(p) { handPos('R', p.h); p.rod.position.copy(p.h); p.rod.rotation.set(0.55, 0, -0.35); },
+  });
+
+  // 4. kalimba_serenade (6.0s, simple C)
+  simple('kalimba_serenade', {
+    tmpl: 'C', anim: 'Idle', unlockRequired: true,
+    title: '🎶 칼림바 연주', skill: '음악', speech: '맑고 포근한 칼림바 선율을 들려드릴게요 🎶',
+    icon: '🎶', items: ['맑은 화음', '밤하늘 세레나데', '치유의 멜로디'], xp: 22, fxColor: 0x38bdf8, beatFx: ['♪', '♫', '✨', '🎵'],
+    build(r) {
+      const held = new THREE.Group();
+      held.add(mesh(new THREE.BoxGeometry(0.14, 0.18, 0.036), mat(0xb45309, 0.55)));
+      held.add(mesh(new THREE.CircleGeometry(0.03, 10), mat(0x451a03, 0.8), 0, -0.02, 0.02));
+      for (let i = -2; i <= 2; i++) {
+        held.add(mesh(new THREE.BoxGeometry(0.012, 0.075 - Math.abs(i) * 0.008, 0.008), mat(0xe2e8f0, 0.25, 0.8), i * 0.022, 0.045, 0.024));
+      }
+      return { held };
+    },
+    heldRot: [0.35, 0, 0],
+  });
+
+  // 5. origami_crane (5.5s, simple E)
+  simple('origami_crane', {
+    tmpl: 'E', unlockRequired: true,
+    title: '🦢 종이학 접기', skill: '공예', speech: '사각 종이를 꼭꼭 접어서... 종이학 완성! 🦢',
+    icon: '🦢', items: ['파스텔 종이학', '소원 종이학', '천 마리 학 조각'], xp: 22, fxColor: 0xf472b6,
+    build(r) {
+      const sheet = mesh(new THREE.BoxGeometry(0.22, 0.01, 0.22), mat(0xfbcfe8, 0.65), 0, 0.36, 0.38);
+      const crane = new THREE.Group();
+      crane.add(mesh(new THREE.OctahedronGeometry(0.06, 0), mat(0xf472b6, 0.45)));
+      const wL = mesh(new THREE.ConeGeometry(0.045, 0.14, 3), mat(0xf9a8d4, 0.45), -0.08, 0.02, 0);
+      wL.rotation.z = Math.PI / 2;
+      const wR = mesh(new THREE.ConeGeometry(0.045, 0.14, 3), mat(0xf9a8d4, 0.45), 0.08, 0.02, 0);
+      wR.rotation.z = -Math.PI / 2;
+      crane.add(wL, wR);
+      crane.position.set(0, 0.42, 0.38);
+      crane.visible = false;
+      r.add(sheet, crane);
+      return { sheet, crane, wL, wR };
+    },
+    start(p) { p.sheet.visible = true; p.sheet.scale.set(1, 1, 1); p.crane.visible = false; },
+    work(p, k) {
+      if (k < 0.65) {
+        const fold = 1 - k * 0.7;
+        p.sheet.scale.set(fold, 1 + k * 2, fold);
+        p.sheet.rotation.y = k * Math.PI * 2;
+      } else {
+        p.sheet.visible = false;
+        p.crane.visible = true;
+      }
+    },
+    climax(p, k) {
+      p.sheet.visible = false;
+      p.crane.visible = true;
+      const a = k * Math.PI * 2;
+      p.crane.position.set(Math.sin(a) * 0.32, 0.55 + k * 0.38, 0.35 + Math.cos(a) * 0.14);
+      p.wL.rotation.x = Math.sin(k * 18) * 0.45;
+      p.wR.rotation.x = -Math.sin(k * 18) * 0.45;
+    },
+  });
+
+  // 6. tea_ceremony (6.5s, simple A)
+  simple('tea_ceremony', {
+    tmpl: 'A', unlockRequired: true,
+    title: '🍵 다도 티타임', skill: '미식', speech: '따뜻한 말차를 정성스레 우려낼게요 🍵',
+    icon: '🍵', items: ['향긋한 말차', '유자 허브티', '다과 세트'], xp: 24, fxColor: 0x4ade80, at: [0.05, 0.42, 0.38], beatEmoji: '🍵',
+    build(r) {
+      const tray = mesh(new THREE.CylinderGeometry(0.24, 0.22, 0.024, 12), mat(0x78350f, 0.7), 0, 0.34, 0.38);
+      const cup = mesh(new THREE.CylinderGeometry(0.05, 0.042, 0.065, 10), mat(0xf8fafc, 0.4), -0.07, 0.385, 0.38);
+      const tea = mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.01, 10), mat(0x22c55e, 0.35), -0.07, 0.415, 0.38);
+      const held = new THREE.Group();
+      held.add(mesh(new THREE.SphereGeometry(0.068, 10, 8), mat(0x14532d, 0.45)));
+      const spout = mesh(new THREE.CylinderGeometry(0.012, 0.018, 0.07, 6), mat(0x14532d, 0.45), -0.06, 0.02, 0);
+      spout.rotation.z = 0.7;
+      held.add(spout);
+      r.add(tray, cup, tea);
+      return { held, cup };
+    },
+    heldRot: [0, 0, 0.45],
+    work(p, k, t) {
+      if (Math.random() < 0.22) puff(-0.07, 0.45, 0.38, 0xf8fafc, 1, { max: 0.65 });
+    },
+  });
+
+  // 7. firefly_jar (7.0s, simple B)
+  simple('firefly_jar', {
+    tmpl: 'B', unlockRequired: true,
+    title: '🏮 반딧불이 채집', skill: '채집', speech: '유리병 속 반딧불이들이 반짝반짝 춤춰요 🏮',
+    icon: '🏮', items: ['황금 반딧불이', '숲속 별빛 병', '반딧불이 랜턴'], xp: 24, fxColor: 0xa3e635, at: [0.18, 0.55, 0.36],
+    build(r) {
+      const held = new THREE.Group();
+      held.add(mesh(new THREE.CylinderGeometry(0.068, 0.072, 0.15, 10), mat(0xe0f2fe, 0.15, 0.1, { transparent: true, opacity: 0.38 })));
+      held.add(mesh(new THREE.CylinderGeometry(0.056, 0.056, 0.025, 8), mat(0x92400e, 0.7), 0, 0.085, 0));
+      const orbit = new THREE.Group();
+      orbit.position.set(0, 0.65, 0.28);
+      const flies = [];
+      for (let i = 0; i < 4; i++) {
+        const f = mesh(new THREE.OctahedronGeometry(0.022, 0), glow(0xfef08a, 0.95));
+        orbit.add(f);
+        flies.push(f);
+      }
+      r.add(orbit);
+      return { held, orbit, flies };
+    },
+    heldRot: [0, 0, 0],
+    frame(p, t) {
+      p.orbit.rotation.y = t * 1.9;
+      p.flies.forEach((f, i) => {
+        const a = (i / 4) * Math.PI * 2 + t * 0.8;
+        f.position.set(Math.cos(a) * 0.34, Math.sin(t * 2.5 + i) * 0.14, Math.sin(a) * 0.24);
+      });
+    },
+  });
+
+  // 8. prism_campfire (8.5s, register())
+  register('prism_campfire', {
+    title: '🔥 프리즘 모닥불', skill: '캠핑', speech: '무지개빛 모닥불 피우고 다 같이 쉬어가요 🔥',
+    unlockRequired: true,
+    build(g) {
+      const camp = new THREE.Group();
+      camp.position.set(0, 0.02, 0.45);
+      const logGeo = new THREE.CylinderGeometry(0.032, 0.036, 0.36, 6);
+      const logMat = mat(0x78350f, 0.85);
+      for (let i = 0; i < 3; i++) {
+        const lg = mesh(logGeo, logMat, 0, 0.04, 0);
+        lg.rotation.z = Math.PI / 2;
+        lg.rotation.y = (i / 3) * Math.PI;
+        camp.add(lg);
+      }
+      const flame = mesh(new THREE.ConeGeometry(0.13, 0.32, 6), glow(0xf472b6, 0.9), 0, 0.20, 0);
+      const inner = mesh(new THREE.ConeGeometry(0.075, 0.22, 6), glow(0x38bdf8, 0.95), 0, 0.16, 0);
+      camp.add(flame, inner);
+      g.add(camp);
+      return { camp, flame, inner };
+    },
+    start(p) { p.camp.scale.setScalar(0.01); },
+    phases: [
+      { name: 'kindle', dur: 1.2, anim: 'Sit', update(p, k) { p.camp.scale.setScalar(Math.max(0.01, outBack(k))); P.arms(0.1, 0.8, 0.7); } },
+      { name: 'warm', dur: 5.0, anim: 'Sit', update(p, k, t) {
+        const pulse = 1 + Math.sin(t * 7.5) * 0.14;
+        p.flame.scale.set(1, pulse, 1);
+        p.flame.rotation.y = t * 1.8;
+        p.inner.scale.set(1, 0.95 + Math.cos(t * 9.0) * 0.16, 1);
+        const hue = (t * 0.28) % 1;
+        p.flame.material.color.setHSL(hue, 0.85, 0.62);
+        p.inner.material.color.setHSL((hue + 0.35) % 1, 0.9, 0.68);
+        P.arms(0.25, 0.85, 0.6);
+        P.head(0.12, Math.sin(t * 1.2) * 0.15);
+        if (Math.random() < 0.25) burst(0, 0.34, 0.45, pick([0xfbbf24, 0x38bdf8, 0xf472b6]), 2, 0.8, { up: 1.5, max: 0.6 });
+      } },
+      { name: 'reward', dur: 1.6, anim: 'Love', enter() { ring(0, 0.05, 0.45, 0xf59e0b, { size: 1.4 }); grantReward(S, '🔥', '프리즘 불씨', 30); }, update() { P.arms(1.4, 0.4); } },
+      { name: 'exit', dur: 0.7, anim: 'Idle', update(p, k) { p.camp.scale.setScalar(Math.max(0.01, 1 - smooth(k))); } },
+    ],
+  });
+
+  // 9. aurora_lantern (7.0s, simple D)
+  simple('aurora_lantern', {
+    tmpl: 'D', unlockRequired: true,
+    title: '🌌 오로라 풍등 날리기', skill: '소원', speech: '소원을 담아 오로라 풍등을 밤하늘로 띄워요 🌌',
+    icon: '🌌', items: ['오로라 소원등', '별빛 풍등', '밤하늘의 약속'], xp: 30, fxColor: 0x38bdf8, ringColor: 0xc084fc,
+    build(r) {
+      const l1 = mesh(new THREE.CylinderGeometry(0.085, 0.065, 0.16, 8), glow(0xfbbf24, 0.88), -0.24, 0.52, 0.32);
+      const l2 = mesh(new THREE.CylinderGeometry(0.075, 0.058, 0.14, 8), glow(0xa78bfa, 0.88), 0.26, 0.46, 0.28);
+      const aura = mesh(new THREE.TorusGeometry(0.45, 0.016, 5, 18), glow(0x38bdf8, 0.78), 0, 0.85, 0.1);
+      aura.rotation.x = Math.PI / 2;
+      r.add(l1, l2, aura);
+      return { l1, l2, aura };
+    },
+    start(p) { p.l1.position.set(-0.24, 0.48, 0.32); p.l2.position.set(0.26, 0.42, 0.28); },
+    work(p, k, t) {
+      p.l1.position.y = 0.48 + k * 0.72 + Math.sin(t * 3) * 0.03;
+      p.l2.position.y = 0.42 + k * 0.85 + Math.cos(t * 2.7) * 0.03;
+      p.aura.rotation.z = t * 1.6;
+    },
+    climax(p) {
+      p.l1.position.y += 0.35;
+      p.l2.position.y += 0.35;
+      ring(0, 0.9, 0.1, 0x38bdf8, { size: 1.8 });
+    },
+  });
+
+  // 10. crown_parade (7.5s, register())
+  register('crown_parade', {
+    title: '♛ 전설의 팡파르', skill: '전설', speech: '♛ 황금빛 축포와 함께 전설의 팡파르!! ✨',
+    unlockRequired: true,
+    build(g) {
+      const crownGrp = new THREE.Group();
+      const ringMesh = mesh(new THREE.CylinderGeometry(0.16, 0.13, 0.11, 8, 1, true), mat(0xfbbf24, 0.2, 0.85, { emissive: 0xf59e0b, emissiveIntensity: 0.45, side: THREE.DoubleSide }), 0, 1.55, 0);
+      const gem = mesh(new THREE.OctahedronGeometry(0.045, 0), glow(0x38bdf8, 0.95), 0, 1.56, 0.15);
+      const halo = mesh(new THREE.TorusGeometry(0.36, 0.015, 5, 16), glow(0xfef08a, 0.88), 0, 1.55, 0);
+      halo.rotation.x = Math.PI / 2;
+      crownGrp.add(ringMesh, gem, halo);
+      g.add(crownGrp);
+      return { crownGrp, halo, burstIdx: 0 };
+    },
+    start(p) { p.crownGrp.scale.setScalar(0.01); p.burstIdx = 0; },
+    phases: [
+      { name: 'herald', dur: 1.2, anim: 'Proud', enter() { pillar(0, 0, 0xfbbf24, { size: 0.9, max: 2.2 }); },
+        update(p, k) { p.crownGrp.scale.setScalar(Math.max(0.01, outBack(k))); P.arms(1.5, 0.3); } },
+      { name: 'parade', dur: 4.1, anim: 'HappySpin', update(p, k, t) {
+        p.crownGrp.rotation.y = t * 2.8;
+        p.halo.rotation.z = -t * 2.2;
+        const stage = Math.floor(k * 3);
+        if (stage > p.burstIdx) {
+          p.burstIdx = stage;
+          const cols = [0xfbbf24, 0xf472b6, 0x38bdf8];
+          burst(0, 1.1, 0.15, cols[stage % cols.length], 20, 1.8, { up: 1.8 });
+          ring(0, 0.08, 0, cols[stage % cols.length], { size: 1.7 });
+        }
+        P.arms(1.8, 0.25);
+        characterPivot.position.y = Math.abs(Math.sin(t * 4.5)) * 0.09;
+      } },
+      { name: 'reward', dur: 1.6, anim: 'Proud', enter() {
+        burst(0, 1.35, 0.15, 0xfef08a, 24, 2.0, { up: 2.0 });
+        floatEmoji('♛', 0, 1.85, 0.2, { size: 0.3, max: 1.4, color: '#fbbf24' });
+        grantReward(S, '♛', '전설의 팡파르 휘장', 40);
+      }, update(p, k, t) { p.crownGrp.rotation.y = t * 1.8; P.arms(1.9, 0.2); } },
+      { name: 'exit', dur: 0.6, anim: 'Idle', update(p, k) { p.crownGrp.scale.setScalar(Math.max(0.01, 1 - smooth(k))); } },
+    ],
+  });
 
   // ------------------------------------------------------------- runner
+  const unlockedSoloActions = new Set();
+  function setUnlockedSoloActions(list) {
+    unlockedSoloActions.clear();
+    if (Array.isArray(list)) {
+      for (const k of list) {
+        if (k) unlockedSoloActions.add(String(k));
+      }
+    }
+    return Array.from(unlockedSoloActions);
+  }
+  function isSoloActionUnlocked(key) {
+    const def = defs[key];
+    if (!def) return false;
+    if (!def.unlockRequired) return true;
+    if (unlockedSoloActions.has(key)) return true;
+    const rpg = typeof window !== 'undefined' ? window.ppongRPGState : null;
+    const arr = rpg && (
+      Array.isArray(rpg.unlocked_solo_actions) ? rpg.unlocked_solo_actions :
+      (Array.isArray(rpg.unlockedSoloActions) ? rpg.unlockedSoloActions :
+      (Array.isArray(rpg.unlocked_motions) ? rpg.unlocked_motions : rpg.unlockedMotions))
+    );
+    return Array.isArray(arr) && arr.includes(key);
+  }
+
+  const propCacheOrder = [];
+  const MAX_PROP_CACHE = 4;
+  function _disposePropGroup(grp) {
+    if (!grp) return;
+    if (grp.parent) grp.parent.remove(grp);
+    const geos = new Set();
+    const mats = new Set();
+    grp.traverse((o) => {
+      if (o.geometry && !geos.has(o.geometry)) { geos.add(o.geometry); o.geometry.dispose(); }
+      if (o.material) {
+        const list = Array.isArray(o.material) ? o.material : [o.material];
+        for (const m of list) {
+          if (m && !mats.has(m)) { mats.add(m); m.dispose(); }
+        }
+      }
+    });
+  }
+  function _touchPropCache(key) {
+    const idx = propCacheOrder.indexOf(key);
+    if (idx >= 0) propCacheOrder.splice(idx, 1);
+    propCacheOrder.push(key);
+    while (propCacheOrder.length > MAX_PROP_CACHE) {
+      const oldKey = propCacheOrder.shift();
+      if (oldKey === S.key) { propCacheOrder.push(oldKey); break; }
+      const oldDef = defs[oldKey];
+      if (oldDef && oldDef.cache) {
+        _disposePropGroup(oldDef.cache.__group);
+        oldDef.cache = null;
+      }
+    }
+  }
   function resetCharacter() { characterPivot.position.set(0, 0, 0); characterPivot.scale.set(1, 1, 1); }
   function stopSoloAction() {
     if (S.def && S.p) S.p.__group.visible = false;
     S.active = false; S.key = ''; S.def = null; S.idx = -1; P.reset(); blendRate = 14; resetCharacter();
   }
-  function playSoloAction(key, customDuration) {
+  function playSoloAction(key, customDuration, opts = null) {
     const def = defs[key];
     if (!def) return false;
+    if (def.unlockRequired && !(opts && opts.force) && !isSoloActionUnlocked(key)) {
+      return false;
+    }
     if (S.def && S.p) S.p.__group.visible = false;
     if (!def.cache) { const g = new THREE.Group(); root.add(g); def.cache = def.build(g); def.cache.__group = g; }
     S.p = def.cache; S.p.__group.visible = true;
     def.start && def.start(S.p); def.start2 && def.start2(S.p);
     S.active = true; S.key = key; S.def = def; S.t = 0; S.idx = -1; S.hitStop = 0; S.weight = 0; blendRate = 14;
     S.speed = customDuration ? def.total / customDuration : 1;
+    _touchPropCache(key);
     resetCharacter();
     return { title: def.title, speech: def.speech, duration: def.total };
   }
   function updateSoloPlay(dt) {
+    if (!S.active && fx.length === 0 && S.weight <= 0.001) return;
     textFxGroup.position.copy(stageGroup.position);
     textFxGroup.visible = root.visible;
     updateFx(dt);
@@ -1016,17 +1411,49 @@ export function createSoloPlaySubsystem(ctx) {
     def.frame && def.frame(p, S.t);
   }
 
+  function disposeSoloPlay() {
+    stopSoloAction();
+    while (fx.length > 0) {
+      const old = fx.pop();
+      disposeFxObj(old.obj);
+    }
+    for (const k of Object.keys(defs)) {
+      if (defs[k] && defs[k].cache) {
+        _disposePropGroup(defs[k].cache.__group);
+        defs[k].cache = null;
+      }
+    }
+    propCacheOrder.length = 0;
+    sparkGeo.dispose();
+    puffGeo.dispose();
+    ringGeo.dispose();
+    texCache.forEach((entry) => {
+      if (entry && entry.tex) entry.tex.dispose();
+    });
+    texCache.clear();
+  }
+
   return {
-    playSoloAction, stopSoloAction, updateSoloPlay,
+    playSoloAction, stopSoloAction, updateSoloPlay, disposeSoloPlay,
     isSoloPlayingActive: () => S.active,
     getActionDef: (k) => defs[k],
     getSoloActionKeys: () => Object.keys(defs),
-    getAllActions: () => Object.fromEntries(Object.entries(defs).map(([k, d]) => [k, { title: d.title, skill: d.skill, duration: d.total }])),
+    getUnlockableMotionKeys: () => UNLOCKABLE_MOTION_KEYS.slice(),
+    setUnlockedSoloActions,
+    getUnlockedSoloActions: () => Array.from(unlockedSoloActions),
+    isSoloActionUnlocked,
+    getPropCacheKeys: () => propCacheOrder.slice(),
+    getAllActions: () => Object.fromEntries(Object.entries(defs).map(([k, d]) => [k, {
+      title: d.title,
+      skill: d.skill,
+      duration: d.total,
+      unlockRequired: Boolean(d.unlockRequired),
+      unlocked: isSoloActionUnlocked(k),
+    }])),
     getSkillXP: () => ({ ...skillXP }),
     setSkillXP: (obj) => { skillXP = { ...(obj || {}) }; },
     getLastResult: () => lastResult,
     getPhase: () => (S.active ? S.def.phases[S.idx]?.name : null),
-    // Shared FX, Pose & Bone Attachment API for World RPG & Wave Defense
     fxApi: {
       burst, puff, ring, floatEmoji, floatText, itemDrop, pillar, hitStop, handPos, P, applyPose, makeSprite, mat, glow, mesh, root
     }

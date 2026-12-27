@@ -49,6 +49,7 @@ dist_v*/
 pet_workday_cairn.json
 pet_config_tree.json
 pet_rpg_save.json
+pet_memory.json
 
 # IDE / Editor artifacts
 .vscode/
@@ -64,3 +65,8 @@ Desktop.ini
 # AI token-optimization tool repos / outputs
 .tools/
 graphify-out/
+pet_ambient_save.json
+pet_world_state.json
+diorama_state.json
+pet_alarms.json
+_legacy_archive/

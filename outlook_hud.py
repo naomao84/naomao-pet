@@ -332,6 +332,29 @@ class OutlookHUDDrawer(QWidget):
         btn_sync.clicked.connect(self._on_refresh_clicked)
         header.addWidget(btn_sync)
 
+        self.btn_meeting_toggle = QPushButton("📅 회의 시작", self.main_container)
+        self.btn_meeting_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_meeting_toggle.setToolTip("회의 중 자동 Focus 전환 및 종료 시 긍정 보상을 받아요")
+        self.btn_meeting_toggle.setStyleSheet(
+            f"""
+            QPushButton {{
+                background-color: {COLOR_SURFACE};
+                color: #38bdf8;
+                border: 1.5px solid rgba(56, 189, 248, 0.35);
+                border-radius: 10px;
+                padding: 8px 14px;
+                font-size: 15px;
+                font-weight: 700;
+            }}
+            QPushButton:hover {{
+                background-color: #1e293b;
+                border-color: #38bdf8;
+            }}
+            """
+        )
+        self.btn_meeting_toggle.clicked.connect(self._on_meeting_toggle_clicked)
+        header.addWidget(self.btn_meeting_toggle)
+
         btn_close = QPushButton("✕", self.main_container)
         btn_close.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_close.setFixedSize(40, 40)
@@ -864,6 +887,26 @@ class OutlookHUDDrawer(QWidget):
     def _connect_signals(self) -> None:
         self.service.emails_updated.connect(self._on_emails_updated)
         self.service.calendar_registered.connect(self._on_calendar_registered)
+        self.service.meeting_started.connect(lambda _info: self._sync_meeting_btn())
+        self.service.meeting_finished.connect(lambda _info: self._sync_meeting_btn())
+
+    def _on_meeting_toggle_clicked(self) -> None:
+        if self.service.is_meeting_active():
+            self.service.finish_meeting_session(reason="manual")
+        else:
+            title = "회의 집중"
+            if self._selected_item and self._selected_item.extracted_meeting:
+                title = str(self._selected_item.extracted_meeting.get("title") or title)
+            self.service.start_meeting_session(title=title, source="manual")
+        self._sync_meeting_btn()
+
+    def _sync_meeting_btn(self) -> None:
+        if not hasattr(self, "btn_meeting_toggle"):
+            return
+        if self.service.is_meeting_active():
+            self.btn_meeting_toggle.setText("✅ 회의 종료 (진행중)")
+        else:
+            self.btn_meeting_toggle.setText("📅 회의 시작")
 
     def _on_emails_updated(self, items: List[OutlookEmailItem], is_live: bool, msg: str) -> None:
         self._current_items = items

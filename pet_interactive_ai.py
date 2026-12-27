@@ -997,7 +997,7 @@ _SITUATION_MIDDLES: dict[str, list[str]] = {
         "맛있는 거 먹을 때 나오는 그 특유의 기분 좋은 진동 알지? 그게 느껴져!",
         "트리가 안 쳐다볼 때 얼른 내 앞으로 맛난 거 슥 밀어주면 완전 감동!",
         "오늘따라 달콤한 향기가 내 코끝을 자꾸만 간지럽히고 있어.",
-        "배부르고 등 따셔야 바탕화면 디펜스도 백전백승으로 지킬 수 있지!",
+        "배부르고 등 따셔야 오늘의 작업 돌탑도 멋지게 쌓을 수 있지!",
         "지금 간식 한 번 주면 하루 종일 텐션 200% 유지 보증서 써줄게!",
         "살살 녹는 크림과 바삭한 과자 소리가 귀에 아른거려서 못 참겠어!",
         "먹는 게 남는 거래! 우리 사이엔 맛있는 추억이 남는 거지!",
@@ -1051,7 +1051,7 @@ _SITUATION_MIDDLES: dict[str, list[str]] = {
         "우리가 주고받는 짧은 수다만 구경해도 시간 가는 줄 모를걸?",
         "함께 춤추는 날엔 둘 다 반짝이 가루를 한껏 날려서 화면이 축제장 같아!",
         "서로 다른 매력을 뽐내면서 너한테 사랑받으려고 은근 경쟁도 한다구~",
-        "무서운 적이 쳐들어오는 디펜스 때도 둘이 힘을 합치면 거뜬하지!",
+        "바쁜 업무 시간에도 둘이 힘을 합치면 소소한 쉼표가 생겨서 든든해!",
         "네가 우리 둘 이름을 다정하게 불러줄 때가 세상에서 제일 기쁜 순간이야.",
         "오늘은 둘이서 또 어떤 새로운 합동 장난을 쳐볼까 눈빛 교환 중!",
         "사이가 좋아 보이다가도 간식 앞에선 눈빛이 매서워지는 게 웃음 포인트야.",
@@ -1232,6 +1232,137 @@ def get_time_period_key() -> str:
     return "evening_night"
 
 
+PERSONA_PROFILES: dict[str, dict[str, Any]] = {
+    "balanced": {
+        "label": "균형 잡힌 동반자",
+        "icon": "🌱",
+        "system_prompt_addon": "",
+        "openings": [],
+        "endings": [],
+        "chat_replies": {},
+    },
+    "archivist": {
+        "label": "꼼꼼한 기록가",
+        "icon": "📚",
+        "system_prompt_addon": (
+            "Your evolved dominant personality is 'Meticulous Archivist' (꼼꼼한 기록가). "
+            "Speak neatly and analytically like a gentle researcher keeping field logs, "
+            "occasionally referencing timestamps, index notes, or archived records."
+        ),
+        "openings": [
+            "[관찰 로그] 현재 책상 컨디션과 집중 리듬을 수첩에 기록했어요.",
+            "도감 색인을 정리하다가 흥미로운 패턴을 발견했어요!",
+            "오늘 작업 흐름을 아카이브 페이지에 차곡차곡 적는 중이에요.",
+            "참고 자료와 디오라마 설계 노트를 깔끔히 분류해 두었어요.",
+        ],
+        "endings": [
+            "오늘의 소중한 기록으로 남겨둘게요 📚",
+            "데이터 상으로도 아주 안정적인 흐름이에요! 🖋️",
+            "아카이브 인덱스에 정확히 저장 완료했어요 ✨",
+            "이 순간도 기억 노트에 꼼꼼히 체크해 둘게요 📖",
+        ],
+        "chat_replies": {
+            "tired": "[휴식 권고 기록] {name}의 관찰 로그에 피로 신호가 잡혔어요! 📚\n지금 5분 수분 보충과 스트레칭을 처방 항목에 등록할게요.",
+            "snack": "[미식 아카이브] {name}의 간식 도감 목록이 펼쳐졌어요! 🍪📚\n오늘의 추천 항목 중 하나를 내려주시면 맛 평가를 정밀 기록할게요!",
+            "praise": "[긍정 피드백 등재] 와아... 방금 말씀은 영구 보존 페이지에 형광펜으로 밑줄 그어뒀어요! 😳📖",
+            "default_tag": "📚 [기록가 모드]",
+        },
+    },
+    "dreamer": {
+        "label": "몽상가",
+        "icon": "🌙",
+        "system_prompt_addon": (
+            "Your evolved dominant personality is 'Starlit Dreamer' (몽상가). "
+            "Speak softly, poetically, and imaginatively using gentle metaphors of clouds, starlight, tea steam, and daydreams."
+        ),
+        "openings": [
+            "구름이 창밖을 천천히 건너가는 소리가 들리는 것 같아요...",
+            "방금 전 반짝이는 별빛 조각 하나가 책상 위로 내려앉았어요.",
+            "조용한 찻잔 김 속에서 작은 동화 한 편이 피어오르고 있어요.",
+            "바람결에 실린 포근한 상상이 마음을 간질이는 시간이에요.",
+        ],
+        "endings": [
+            "달빛처럼 포근한 여운이 남기를 바라요 🌙",
+            "구름 위를 걷듯 천천히 가도 괜찮아요 ☁️✨",
+            "별들이 조용히 곁을 비춰주고 있을 거예요 🌠",
+            "꿈결 같은 한 문장이 오늘을 감싸주네요 💫",
+        ],
+        "chat_replies": {
+            "tired": "지친 마음이 뭉게구름처럼 무거워졌군요... {name}가 포근한 달빛 이불을 덮어줄게요 🌙☁️\n잠깐 눈을 감고 깊은 숨을 쉬어 보아요.",
+            "snack": "달콤한 별사탕과 따뜻한 차 한 잔이면 작은 소풍이 열릴 것 같아요 🍓🌙\n상상만 해도 달콤한 향기가 구름처럼 피어오르네요!",
+            "praise": "별빛보다 더 반짝이는 다정한 말이에요... {name}의 마음이 보랏빛 노을처럼 물들었어요 😳🌙✨",
+            "default_tag": "🌙 [몽상가 모드]",
+        },
+    },
+    "caffeine": {
+        "label": "카페인 중독자",
+        "icon": "☕",
+        "system_prompt_addon": (
+            "Your evolved dominant personality is 'Caffeine Addict' (카페인 중독자). "
+            "Speak with upbeat, high-tempo, energetic enthusiasm, lovingly mentioning espresso shots, crema, and turbo focus."
+        ),
+        "openings": [
+            "삐리릭! 에스프레소 더블 샷급 하이텐션 가동 중이에요!!",
+            "방금 타건 리듬이 완전 프로 바리스타 추출 속도였어요!!",
+            "크레마처럼 진하고 화끈한 집중 에너지가 솟구치는 타이밍!",
+            "카페인 풀충전 완료! 지금 당장 뭐든 해치울 수 있는 기분이에요!",
+        ],
+        "endings": [
+            "텐션 최고치로 끝까지 달려봐요!! ☕⚡",
+            "오늘 효율 200% 가즈아~!! 🔥✨",
+            "아이스 아메리카노 한 모금처럼 시원하게 돌파!! ⚡",
+            "멈추지 않는 에너지 뿜뿜이에요!! 🚀☕",
+        ],
+        "chat_replies": {
+            "tired": "긴급 카페인 & 당 보급 경보!! ☕⚡ {name}가 특제 에스프레소 응원 샷을 쏴드릴게요!!\n물 한 잔이랑 달콤한 간식으로 바로 텐션 재가동해요!!",
+            "snack": "오예!! 간식 타임은 곧 풀파워 부스터 타임이죠!! ☕🍗⚡\n달콤한 거 하나 떨어뜨려 주시면 광속으로 흡입할게요!!",
+            "praise": "으아악!! 방금 그 칭찬 더블 샷보다 각성 효과 백 배예요!! 😳☕⚡ 심장이 두근두근!!",
+            "default_tag": "☕ [카페인 모드]",
+        },
+    },
+    "clockout_guardian": {
+        "label": "칼퇴 수호자",
+        "icon": "⏰",
+        "system_prompt_addon": (
+            "Your evolved dominant personality is 'Clock-Out Guardian' (칼퇴 수호자). "
+            "Speak warmly yet decisively like a reliable work-life-balance guardian protecting on-time clock-out, pacing, and peaceful rest."
+        ),
+        "openings": [
+            "정시 퇴근 수호 레이더 이상 무! 오늘도 페이스 딱 좋아요!",
+            "돌탑 한 층 한 층이 칼퇴근으로 향하는 든든한 디딤돌이에요.",
+            "무리한 야근은 금지! 지금 집중하고 5시엔 가볍게 문 닫고 나가요.",
+            "어깨 한 번 쭉 펴고 오늘의 워라밸 방어선을 점검하는 중이에요.",
+        ],
+        "endings": [
+            "오늘도 정시 퇴근은 우리가 꼭 지켜낼 거예요! ⏰🛡️",
+            "칼퇴 후 꿀같은 휴식이 기다리고 있어요! 🌅",
+            "페이스 조절 완벽! 무사 퇴근 순항 중입니다! 💪⏰",
+            "일할 땐 깔끔하게, 쉴 땐 확실하게 챙겨요! 🏡",
+        ],
+        "chat_replies": {
+            "tired": "[워라밸 경보] 지금 제일 필요한 건 무리가 아니라 잠깐의 숨 고르기예요! ⏰🛡️\n{name}가 퇴근길 지킴이로서 3분 휴식 타이머를 발동할게요!",
+            "snack": "든든하게 보급 챙겨야 정시 퇴근까지 체력이 버티죠! ⏰🍗\n{name}와 간식 보급 받고 깔끔하게 마무리해 봐요!",
+            "praise": "이 정도 응원이면 야근 몬스터 열 마리도 단숨에 퇴치하겠어요! ⏰💖 고마워요 파트너!",
+            "default_tag": "⏰ [칼퇴 수호자]",
+        },
+    },
+}
+
+
+def resolve_pet_personality(pet: Any) -> str:
+    """Resolves active evolved personality key ('balanced' or one of the 4 evolved axes)."""
+    override = str(getattr(pet, "_override_personality", "") or "").strip()
+    if override in PERSONA_PROFILES:
+        return override
+    coord = getattr(pet, "coordinator", None)
+    ws = getattr(coord, "world_store", None) if coord is not None else None
+    if ws is not None and hasattr(ws, "dominant_personality"):
+        dom = str(ws.dominant_personality() or "balanced")
+        if dom in PERSONA_PROFILES:
+            return dom
+    return "balanced"
+
+
 class PetContextualDialogueEngine:
     """AI-grade contextual dialogue synthesizer with > 180,000 unique Korean lines,
     desktop activity & mouse awareness, and multi-turn interactive quick-reply pills."""
@@ -1276,12 +1407,43 @@ class PetContextualDialogueEngine:
         chosen = random.choices(sits, weights=weights, k=1)[0]
         return (chosen, title)
 
-    def synthesize_line(self, char_id: str, situation: str, window_title: str = "") -> str:
+    def build_persona_system_prompt(self, pet: Any) -> str:
+        pkey = resolve_pet_personality(pet)
+        prof = PERSONA_PROFILES.get(pkey, PERSONA_PROFILES["balanced"])
+        addon = str(prof.get("system_prompt_addon", "") or "").strip()
+        if not addon:
+            return ""
+        return f"\n\n[Active Personality Evolution: {prof['icon']} {prof['label']}]\n{addon}"
+
+    def synthesize_line(
+        self,
+        char_id: str,
+        situation: str,
+        window_title: str = "",
+        personality: str = "balanced",
+        active_tone: str = "",
+    ) -> str:
         c_key = "tree" if char_id == "tree" else "ppong"
         sit = situation if situation in _SITUATION_OPENINGS else get_time_period_key()
-        opens = _SITUATION_OPENINGS[sit]
+        prof = PERSONA_PROFILES.get(personality, PERSONA_PROFILES["balanced"])
+        p_opens = list(prof.get("openings") or [])
+        p_ends = list(prof.get("endings") or [])
+
+        tone_spec = None
+        if active_tone:
+            try:
+                from gacha.functional import AI_SPEECH_PACKS
+                tone_spec = AI_SPEECH_PACKS.get(active_tone)
+            except Exception:
+                tone_spec = None
+
+        if tone_spec and random.random() < float(tone_spec.get("weight", 0.35)):
+            opens = list(tone_spec.get("openings") or _SITUATION_OPENINGS[sit])
+            ends = list(tone_spec.get("endings") or _CHAR_ENDINGS[c_key])
+        else:
+            opens = p_opens if (personality != "balanced" and p_opens and random.random() < 0.72) else _SITUATION_OPENINGS[sit]
+            ends = p_ends if (personality != "balanced" and p_ends and random.random() < 0.75) else _CHAR_ENDINGS[c_key]
         mids = _SITUATION_MIDDLES[sit]
-        ends = _CHAR_ENDINGS[c_key]
 
         line = ""
         for _ in range(12):
@@ -1302,14 +1464,87 @@ class PetContextualDialogueEngine:
         self._recent_texts.append(line)
         return line
 
+    def get_gacha_celebration_package(
+        self,
+        pet,
+        rarity: str,
+        item_name: str,
+        is_new: bool = True,
+        pity_count: int = 0,
+    ) -> Optional[dict[str, object]]:
+        """Builds a persona-aware celebration bubble/motion package for gacha pulls (silent in Focus/Zen)."""
+        from gacha.functional import build_gacha_celebration
+
+        pkey = resolve_pet_personality(pet)
+        mem = getattr(pet, "memory_store", None)
+        nick = str(getattr(mem, "nickname", "") or "").strip()
+        rpg = getattr(pet, "rpg_state", None)
+        unlocked_motions = list(getattr(rpg, "unlocked_motions", ()) or ()) or None
+
+        pkg = build_gacha_celebration(
+            rarity=rarity,
+            item_name=item_name,
+            persona=pkey,
+            is_new=is_new,
+            nickname=nick,
+            unlocked_motions=unlocked_motions,
+            pity_count=pity_count,
+        )
+        if pkg is None:
+            return None
+
+        if mem is not None and hasattr(mem, "observe_gacha_pull"):
+            mem.observe_gacha_pull(rarity=rarity, item_name=item_name, is_new=is_new, pity_count=pity_count)
+
+        coord = getattr(pet, "coordinator", None)
+        focus_busy = bool(
+            (coord is not None and hasattr(coord, "is_focus_active") and coord.is_focus_active())
+            or getattr(rpg, "zen_mode", False)
+            or getattr(getattr(pet, "_prefs", None), "zen_mode", False)
+        )
+        pkg["situation"] = "gacha_celebration"
+        pkg["show_bubble"] = not focus_busy
+        pkg["replies"] = [("🎉 고마워!", "reply_pet"), ("📖 도감 보기", "reply_chat_more")]
+        return pkg
+
     def get_interactive_package(
         self,
         pet,
         situation: Optional[str] = None,
+        **kwargs,
     ) -> dict[str, object]:
+        if situation == "gacha_celebration":
+            pkg = self.get_gacha_celebration_package(
+                pet,
+                rarity=str(kwargs.get("rarity", "Rare")),
+                item_name=str(kwargs.get("item_name", "별빛 아이템")),
+                is_new=bool(kwargs.get("is_new", True)),
+                pity_count=int(kwargs.get("pity_count", 0) or 0),
+            )
+            if pkg is not None:
+                return pkg
+            return {
+                "situation": "gacha_celebration",
+                "persona": resolve_pet_personality(pet),
+                "text": "",
+                "action": None,
+                "emotion": None,
+                "show_bubble": False,
+                "replies": [],
+            }
+
         char_id = getattr(pet, "char_id", "ppong")
+        pkey = resolve_pet_personality(pet)
+        mem = getattr(pet, "memory_store", None)
+        active_tone = str(getattr(mem, "active_tone", "") or "").strip()
         sit, title = self.pick_situation(pet, force_situation=situation)
-        text = self.synthesize_line(char_id, sit, window_title=title)
+        text = self.synthesize_line(
+            char_id,
+            sit,
+            window_title=title,
+            personality=pkey,
+            active_tone=active_tone,
+        )
 
         action_map = {
             "cursor_meet": ("Wave", "happy"),
@@ -1332,6 +1567,7 @@ class PetContextualDialogueEngine:
         return {
             "situation": sit,
             "window_title": title,
+            "persona": pkey,
             "text": text,
             "action": action,
             "emotion": emotion,
@@ -1342,44 +1578,111 @@ class PetContextualDialogueEngine:
         """Context- and sentiment-aware conversational responder used for multi-turn bubbles & offline LLM fallback."""
         char_id = getattr(pet, "char_id", "ppong")
         name = "트리" if char_id == "tree" else "뽕뽕이"
+        pkey = resolve_pet_personality(pet)
+        prof = PERSONA_PROFILES.get(pkey, PERSONA_PROFILES["balanced"])
+        p_chat = prof.get("chat_replies") or {}
         t = str(user_text or "").strip().lower()
         app_cat, win_title = get_foreground_window_info()
         time_key = get_time_period_key()
+        mem = getattr(pet, "memory_store", None)
+        nick = str(getattr(mem, "nickname", "") or "").strip()
+        fav = str(getattr(mem, "favorite_item", "") or "").strip()
+        topic = str(getattr(mem, "recent_topic", "") or "").strip()
+        who_prefix = f"{nick}님! " if nick else ""
+
+        def _with_memory(pkg: dict[str, object]) -> dict[str, object]:
+            out = {**pkg, "persona": pkey}
+            if mem is None or not mem.build_prompt_context():
+                return out
+            txt = str(out.get("text", ""))
+            if nick and nick not in txt:
+                txt = f"{who_prefix}{txt}"
+            extras: list[str] = []
+            if fav and fav not in txt:
+                extras.append(f"좋아하시는 [{fav}]")
+            if topic and topic not in txt:
+                extras.append(f"챙기시던 [{topic}]")
+            if extras:
+                txt = f"{txt}\n(💭 {' · '.join(extras)} 늘 기억하고 응원 중이에요!)"
+            out["text"] = txt
+            return out
+
+        if mem is not None and any(k in t for k in ("내 이름", "기억해", "기억나", "내가 좋아하", "내가 뭐 좋아")):
+            parts = []
+            if nick:
+                parts.append(f"호칭은 [{nick}님]")
+            if fav:
+                parts.append(f"좋아하시는 건 [{fav}]")
+            if topic:
+                parts.append(f"최근 화제는 [{topic}]")
+            if parts:
+                msg = f"당연히 똑똑히 기억하죠! {name}의 기억 노트에 {', '.join(parts)}이라고 소중히 적어뒀어요! 🥰📒"
+            else:
+                msg = f"아직 {name}의 기억 노트가 비어 있어요! 이름이나 좋아하는 음료·간식을 알려주시면 꼭 기억할게요! ✨"
+            return {
+                "persona": pkey,
+                "text": msg,
+                "action": "Proud",
+                "emotion": "loving",
+                "replies": [("🥰 기특해 쓰담쓰담", "reply_pet"), ("🍓 간식 줄게!", "reply_snack"), ("🎁 아침 꾸러미 확인", "reply_morning_parcel")],
+            }
+
+        if any(k in t for k in ("뽑기", "가챠", "도감", "운세", "행운")):
+            rare_list = list(getattr(mem, "rare_memories", ()) or ()) if mem is not None else []
+            if rare_list:
+                latest = rare_list[-1]
+                r_item = str(latest.get("item", ""))
+                r_rar = str(latest.get("rarity", "Epic"))
+                r_date = str(latest.get("date", ""))
+                msg = (
+                    f"{who_prefix}{name}가 똑똑히 기억해요! {r_date}에 뽑았던 {r_rar} [{r_item}] 정말 반짝였잖아요! ✨\n"
+                    f"오늘도 행운 기운 가득 모아서 멋진 보물 뽑아봐요! 🍀"
+                )
+                return {
+                    "persona": pkey,
+                    "text": msg,
+                    "action": "HappySpin",
+                    "emotion": "excited",
+                    "replies": [("🎁 행운 기원!", "reply_pet"), ("✨ 같이 춤추자!", "reply_dance")],
+                }
 
         if any(k in t for k in ("피곤", "졸려", "힘들", "지쳐", "야근", "빡세", "아파")):
-            msg = f"아이구, 오늘 많이 힘들었구나... {name}가 옆에서 꽉 안아줄게! 🥰\n잠깐 물 마시고 달콤한 거 먹으며 숨 돌리자! 💕"
-            return {
+            msg = str(p_chat.get("tired") or f"아이구, 오늘 많이 힘들었구나... {name}가 옆에서 꽉 안아줄게! 🥰\n잠깐 물 마시고 달콤한 거 먹으며 숨 돌리자! 💕").format(name=name)
+            return _with_memory({
                 "text": msg, "action": "Love", "emotion": "loving",
                 "replies": [("🍓 간식 먹을래?", "reply_snack_cake"), ("🥰 쓰다듬고 쉬기", "reply_pet"), ("✨ 힘내기 댄스!", "reply_dance")],
-            }
+            })
         if any(k in t for k in ("배고", "밥", "간식", "맛있", "치킨", "피자", "커피", "케이크", "먹")):
-            msg = f"우와 먹는 얘기하니까 {name}도 입맛이 싹 도네! 🍓✨\n맛있는 거 떨어뜨려 주면 바로 달려가서 냠냠할 준비 완료!"
-            return {
+            msg = str(p_chat.get("snack") or f"우와 먹는 얘기하니까 {name}도 입맛이 싹 도네! 🍓✨\n맛있는 거 떨어뜨려 주면 바로 달려가서 냠냠할 준비 완료!").format(name=name)
+            return _with_memory({
                 "text": msg, "action": "Snack", "emotion": "excited",
                 "replies": [("🍬 솜사탕 던지기", "reply_snack_candy"), ("🍗 치킨 도시락 주기", "reply_snack_chicken"), ("🍕 치즈 피자 주기", "reply_snack_pizza")],
-            }
+            })
         if any(k in t for k in ("귀여", "예뻐", "사랑", "고마", "최고", "잘했", "착해", "좋아")):
-            msg = f"으앗... 그렇게 다정하게 말해주면 볼 빨개지잖아! 😳💖\n너한테 칭찬받으니까 오늘 에너지 500% 충전됐어~! ✨"
-            return {
+            msg = str(p_chat.get("praise") or f"으앗... 그렇게 다정하게 말해주면 볼 빨개지잖아! 😳💖\n너한테 칭찬받으니까 오늘 에너지 500% 충전됐어~! ✨").format(name=name)
+            return _with_memory({
                 "text": msg, "action": "Shy", "emotion": "loving",
                 "replies": [("🥰 한 번 더 쓰담", "reply_pet"), ("🎆 불꽃놀이 기념!", "reply_fireworks"), ("👯 둘이 같이 춤춰!", "reply_dual_dance")],
-            }
+            })
         if any(k in t for k in ("뭐해", "심심", "놀아", "놀자", "재밌", "장난", "심심해")):
             pkg = self.get_interactive_package(pet, "play_invite")
-            return pkg
+            return _with_memory(pkg)
         if any(k in t for k in ("안녕", "하이", "반가", "좋은 아침", "굿모닝", "잘자", "바이")):
             pkg = self.get_interactive_package(pet, time_key)
-            return pkg
+            return _with_memory(pkg)
 
         # Situational contextual chat synthesis
         sit_hint = app_cat if app_cat in _SITUATION_OPENINGS else time_key
-        msg = self.synthesize_line(char_id, sit_hint, window_title=win_title)
-        return {
+        msg = self.synthesize_line(char_id, sit_hint, window_title=win_title, personality=pkey)
+        tag = str(p_chat.get("default_tag") or "").strip()
+        if tag:
+            msg = f"{tag} {msg}"
+        return _with_memory({
             "text": msg,
             "action": "Talk",
             "emotion": "happy",
             "replies": list(_REPLY_CHIPS_BY_SITUATION.get(sit_hint, _REPLY_CHIPS_BY_SITUATION["cursor_meet"])),
-        }
+        })
 
 
 # =============================================================================
