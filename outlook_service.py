@@ -428,8 +428,8 @@ class OutlookAIAssistantService(QObject):
                 items.IncludeRecurrences = True
                 items.Sort("[Start]")
                 now_dt = datetime.now()
-                win_start = (now_dt - timedelta(minutes=120)).strftime("%m/%d/%Y %H:%M %p")
-                win_end = (now_dt + timedelta(minutes=15)).strftime("%m/%d/%Y %H:%M %p")
+                win_start = (now_dt - timedelta(minutes=120)).strftime("%m/%d/%Y %I:%M %p")
+                win_end = (now_dt + timedelta(minutes=15)).strftime("%m/%d/%Y %I:%M %p")
                 restricted = items.Restrict(f"[Start] <= '{win_end}' AND [End] >= '{win_start}'")
                 for appt in restricted:
                     try:
@@ -520,6 +520,17 @@ class OutlookAIAssistantService(QObject):
                 # olAppointmentItem = 1
                 appt = ol.CreateItem(1)
                 appt.Subject = subject
+                if start_time:
+                    for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M", "%Y/%m/%d %H:%M", "%H:%M"):
+                        try:
+                            parsed = datetime.strptime(str(start_time).strip(), fmt)
+                            if fmt == "%H:%M":
+                                now_d = datetime.now()
+                                parsed = now_d.replace(hour=parsed.hour, minute=parsed.minute, second=0, microsecond=0)
+                            appt.Start = parsed
+                            break
+                        except ValueError:
+                            continue
                 appt.Location = location
                 appt.Body = body
                 appt.ReminderSet = True

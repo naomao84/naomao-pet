@@ -380,6 +380,7 @@ class FloatingChatWindow(QWidget):
 
     DEFAULT_SIZE = (560, 740)
     WIDE_SIZE = (760, 820)
+    DEFAULT_VISIBLE = False
 
     def __init__(
         self,
@@ -416,6 +417,8 @@ class FloatingChatWindow(QWidget):
 
         esc = QShortcut(QKeySequence("Escape"), self)
         esc.activated.connect(self.hide)
+        if not self.DEFAULT_VISIBLE:
+            self.hide()
 
     @property
     def owner_pet(self) -> Optional[object]:
@@ -827,6 +830,11 @@ class FloatingChatWindow(QWidget):
         elif not is_gem:
             self.input_edit.setFocus()
 
+    def focus_input(self) -> None:
+        """Focuses the local chat input box when visible."""
+        if hasattr(self, "input_edit") and self.input_edit is not None:
+            self.input_edit.setFocus()
+
     def ensure_gemini_loaded(self) -> None:
         if not WEBENGINE_CHAT_AVAILABLE:
             return
@@ -1021,7 +1029,7 @@ class FloatingChatWindow(QWidget):
         if not self.history_mgr.turns:
             self._append_bubble_widget(
                 "pet",
-                "안녕! 크래프톤 Raon AI와 연결된 미니펫 비서야! 무엇이든 물어보거나 액션을 시켜보세요! ✨",
+                "필요할 때 편하게 말을 걸어주세요.",
                 datetime.now().strftime("%H:%M"),
                 scroll_now=False,
             )

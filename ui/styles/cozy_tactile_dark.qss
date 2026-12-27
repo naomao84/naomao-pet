@@ -450,3 +450,8 @@ QToolTip {
     font-size: 12px;
     font-weight: 600;
 }
+
+QPushButton:focus, QComboBox:focus, QLineEdit:focus {
+    border: 2px solid #38BDF8;
+    outline: none;
+}

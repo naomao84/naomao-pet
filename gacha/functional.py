@@ -451,3 +451,237 @@ def build_gacha_celebration(
         "bond_points": spec["bond_points"],
         "save_memory": spec["save_memory"],
     }
+
+
+# ---------------------------------------------------------------------------
+# v25 Rule-Changing Functional Upgrades (REQ-04.2)
+# ---------------------------------------------------------------------------
+
+V25_UPGRADE_IDS: tuple[str, ...] = (
+    "auto_harvester",
+    "night_expedition_boost",
+    "synergy_slot_plus",
+    "rare_radar",
+    "auto_cairn_stacker",
+)
+
+_DEFAULT_V25_UPGRADES: dict[str, dict[str, Any]] = {
+    "auto_harvester": {
+        "id": "auto_harvester",
+        "cost": {"currency": "star_shards", "amount": 15},
+        "effect": {"type": "auto_seed_collect_per_hour", "value_per_level": 12},
+        "max_level": 3,
+    },
+    "night_expedition_boost": {
+        "id": "night_expedition_boost",
+        "cost": {"currency": "star_shards", "amount": 20},
+        "effect": {"type": "night_expedition_reward_multiplier", "value_per_level": 0.15},
+        "max_level": 3,
+    },
+    "synergy_slot_plus": {
+        "id": "synergy_slot_plus",
+        "cost": {"currency": "duplication_tokens", "amount": 12},
+        "effect": {"type": "extra_active_synergy_slots", "value_per_level": 1},
+        "max_level": 1,
+    },
+    "rare_radar": {
+        "id": "rare_radar",
+        "cost": {"currency": "duplication_tokens", "amount": 10},
+        "effect": {"type": "rare_visitor_spawn_bonus", "value_per_level": 0.1},
+        "max_level": 3,
+    },
+    "auto_cairn_stacker": {
+        "id": "auto_cairn_stacker",
+        "cost": {"currency": "star_shards", "amount": 18},
+        "effect": {"type": "auto_cairn_daily_stack", "value_per_level": 1},
+        "max_level": 2,
+    },
+}
+
+
+def _resolve_v25_upgrades_cfg(balance_config: Optional[dict[str, Any]] = None) -> dict[str, dict[str, Any]]:
+    if isinstance(balance_config, dict) and isinstance(balance_config.get("upgrades"), dict):
+        return balance_config["upgrades"]
+    try:
+        import json
+        from pathlib import Path
+
+        cfg_path = Path(__file__).resolve().parent.parent / "assets" / "data" / "fun_balance_v25.json"
+        if cfg_path.exists():
+            data = json.loads(cfg_path.read_text(encoding="utf-8"))
+            if isinstance(data.get("upgrades"), dict):
+                return data["upgrades"]
+    except Exception:
+        pass
+    return _DEFAULT_V25_UPGRADES
+
+
+def get_upgrade_levels(state: Any) -> dict[str, int]:
+    """Returns {upgrade_id: level} stored on state.functional_upgrades."""
+    raw = _get_attr(state, "functional_upgrades", None)
+    if not isinstance(raw, dict):
+        raw = {}
+        if isinstance(state, dict):
+            state["functional_upgrades"] = raw
+        elif state is not None:
+            setattr(state, "functional_upgrades", raw)
+    return {uid: max(0, int(raw.get(uid, 0) or 0)) for uid in V25_UPGRADE_IDS}
+
+
+def get_upgrade_level(state: Any, upgrade_id: str) -> int:
+    return get_upgrade_levels(state).get(str(upgrade_id or ""), 0)
+
+
+def purchase_functional_upgrade(
+    state: Any,
+    upgrade_id: str,
+    *,
+    world_store: Any = None,
+    balance_config: Optional[dict[str, Any]] = None,
+    event_bus: Any = None,
+) -> dict[str, Any]:
+    """Unlocks or upgrades one of the 5 v25 functional upgrades using recycle shards/tokens."""
+    from gacha.recycle import spend_upgrade_currency
+
+    uid = str(upgrade_id or "").strip()
+    cfg_map = _resolve_v25_upgrades_cfg(balance_config)
+    spec = cfg_map.get(uid) or _DEFAULT_V25_UPGRADES.get(uid)
+    if not spec:
+        return {"ok": False, "upgrade_id": uid, "error": "unknown_upgrade"}
+
+    max_level = max(1, int(spec.get("max_level", 1)))
+    cur_level = get_upgrade_level(state, uid)
+    if cur_level >= max_level:
+        return {"ok": False, "upgrade_id": uid, "level": cur_level, "max_level": max_level, "error": "max_level_reached"}
+
+    cost = spec.get("cost") or {}
+    currency = str(cost.get("currency", "star_shards"))
+    amount = max(0, int(cost.get("amount", 0)))
+
+    if not spend_upgrade_currency(state, currency, amount, world_store=world_store):
+        return {
+            "ok": False,
+            "upgrade_id": uid,
+            "level": cur_level,
+            "max_level": max_level,
+            "currency": currency,
+            "cost": amount,
+            "error": "insufficient_currency",
+        }
+
+    raw = _get_attr(state, "functional_upgrades", None)
+    if not isinstance(raw, dict):
+        raw = {}
+        if isinstance(state, dict):
+            state["functional_upgrades"] = raw
+        elif state is not None:
+            setattr(state, "functional_upgrades", raw)
+    new_level = cur_level + 1
+    raw[uid] = new_level
+
+    if hasattr(state, "save"):
+        state.save()
+    if world_store is not None and hasattr(world_store, "save"):
+        world_store.save()
+
+    res = {
+        "ok": True,
+        "upgrade_id": uid,
+        "level": new_level,
+        "max_level": max_level,
+        "currency": currency,
+        "cost": amount,
+        "effect": dict(spec.get("effect") or {}),
+    }
+    if event_bus is not None and hasattr(event_bus, "publish"):
+        import time
+
+        event_bus.publish(
+            "v25.pet_juice_trigger",
+            {
+                "sfx_key": "new_badge",
+                "squash_intensity": 0.75,
+                "squash_duration_ms": 360,
+                "ts": float(time.time()),
+            },
+        )
+    return res
+
+
+def get_auto_harvester_seeds_per_hour(
+    state: Any,
+    balance_config: Optional[dict[str, Any]] = None,
+) -> float:
+    """Returns passive work seeds collected per hour from auto_harvester upgrade."""
+    lvl = get_upgrade_level(state, "auto_harvester")
+    if lvl <= 0:
+        return 0.0
+    spec = _resolve_v25_upgrades_cfg(balance_config).get("auto_harvester", _DEFAULT_V25_UPGRADES["auto_harvester"])
+    vpl = float((spec.get("effect") or {}).get("value_per_level", 12))
+    return round(lvl * vpl, 4)
+
+
+def get_night_expedition_multiplier(
+    state: Any,
+    hour: Optional[int] = None,
+    balance_config: Optional[dict[str, Any]] = None,
+) -> float:
+    """Returns expedition speed/reward multiplier during night hours (20:00~05:00)."""
+    import datetime
+
+    hr = datetime.datetime.now().hour if hour is None else (int(hour) % 24)
+    if not (hr >= 20 or hr < 5):
+        return 1.0
+    lvl = get_upgrade_level(state, "night_expedition_boost")
+    if lvl <= 0:
+        return 1.0
+    spec = _resolve_v25_upgrades_cfg(balance_config).get(
+        "night_expedition_boost", _DEFAULT_V25_UPGRADES["night_expedition_boost"]
+    )
+    vpl = float((spec.get("effect") or {}).get("value_per_level", 0.15))
+    return round(1.0 + lvl * vpl, 4)
+
+
+def get_max_active_synergies(
+    state: Any,
+    balance_config: Optional[dict[str, Any]] = None,
+) -> int:
+    """Returns max simultaneous synergies (base 2 + synergy_slot_plus upgrade)."""
+    from gacha.synergy import MAX_ACTIVE_SYNERGIES
+
+    lvl = get_upgrade_level(state, "synergy_slot_plus")
+    if lvl <= 0:
+        return MAX_ACTIVE_SYNERGIES
+    spec = _resolve_v25_upgrades_cfg(balance_config).get(
+        "synergy_slot_plus", _DEFAULT_V25_UPGRADES["synergy_slot_plus"]
+    )
+    vpl = int((spec.get("effect") or {}).get("value_per_level", 1))
+    return MAX_ACTIVE_SYNERGIES + lvl * vpl
+
+
+def get_rare_radar_bonus(
+    state: Any,
+    balance_config: Optional[dict[str, Any]] = None,
+) -> float:
+    """Returns additive rare visitor / hybrid variant discovery probability bonus."""
+    lvl = get_upgrade_level(state, "rare_radar")
+    if lvl <= 0:
+        return 0.0
+    spec = _resolve_v25_upgrades_cfg(balance_config).get("rare_radar", _DEFAULT_V25_UPGRADES["rare_radar"])
+    vpl = float((spec.get("effect") or {}).get("value_per_level", 0.1))
+    return round(lvl * vpl, 4)
+
+
+def get_auto_cairn_daily_stack(
+    state: Any,
+    balance_config: Optional[dict[str, Any]] = None,
+) -> int:
+    """Returns automatic idle cairn stone stacks granted by auto_cairn_stacker."""
+    lvl = get_upgrade_level(state, "auto_cairn_stacker")
+    if lvl <= 0:
+        return 0
+    spec = _resolve_v25_upgrades_cfg(balance_config).get(
+        "auto_cairn_stacker", _DEFAULT_V25_UPGRADES["auto_cairn_stacker"]
+    )
+    vpl = int((spec.get("effect") or {}).get("value_per_level", 1))
+    return max(0, lvl * vpl)

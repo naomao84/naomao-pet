@@ -18,7 +18,8 @@ import math
 import random
 import time
 from collections import deque
-from typing import Optional
+from pathlib import Path
+from typing import Any, Mapping, Optional, Union
 
 from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import (
@@ -1902,3 +1903,354 @@ class SportsBallOverlayWidget(QWidget):
             painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, f"랠리 {self._rally_count}🔥")
 
         painter.end()
+
+
+# =============================================================================
+# v25 Proactive Silent Whisper & 3-Line Daily Work Diary (REQ-07.2, REQ-07.3, NFR-01, NFR-02)
+# =============================================================================
+
+NFR01_WINDOW_CATEGORIES: tuple[str, ...] = ("coding", "docs", "browser", "meeting")
+
+_WHISPER_TEMPLATES_BY_CATEGORY: dict[str, tuple[str, ...]] = {
+    "coding": (
+        "코드 집중 멋져요, 물 한 모금 어때요?",
+        "차분히 디버깅 중, 옆에서 응원해요.",
+        "잠깐 어깨 펴고 다시 달려볼까요?",
+    ),
+    "docs": (
+        "문서 정리 깔끔해요, 잠깐 숨 돌릴까요?",
+        "차근차근 쓰는 모습이 든든해요.",
+        "눈 한 번 깜빡이고 쉬어가요.",
+    ),
+    "browser": (
+        "자료 찾는 중이군요, 천천히 살펴봐요.",
+        "좋은 정보 찾길 옆에서 기다릴게요.",
+        "잠깐 기지개 켜면 더 잘 보일 거예요.",
+    ),
+    "meeting": (
+        "회의 중 조용히 옆에서 응원할게요.",
+        "말씀 차분히 잘 풀리길 바랄게요.",
+        "끝나면 따뜻한 차 한 잔 어때요?",
+    ),
+}
+
+_VALID_DIARY_AXES: frozenset[str] = frozenset({"focus", "night_owl", "social", "explorer"})
+
+
+def classify_window_category_nfr01(raw_title: str) -> str:
+    """Immediately classifies raw window title into strictly 4 categories and discards raw title (NFR-01)."""
+    low = str(raw_title or "").lower()
+    if any(
+        k in low
+        for k in (
+            "zoom",
+            "teams",
+            "google meet",
+            "meet -",
+            "webex",
+            "huddle",
+            "회의",
+            "통화",
+            "call",
+            "calendar",
+            "일정",
+        )
+    ):
+        return "meeting"
+    if any(
+        k in low
+        for k in (
+            "visual studio",
+            "vscode",
+            "pycharm",
+            "cursor",
+            "intellij",
+            "powershell",
+            "cmd",
+            "terminal",
+            "git",
+            ".py",
+            ".js",
+            ".ts",
+            "codex",
+            "antigravity",
+            "github",
+        )
+    ):
+        return "coding"
+    if any(
+        k in low
+        for k in (
+            "word",
+            "excel",
+            "powerpoint",
+            "hwp",
+            "한글",
+            "notion",
+            "obsidian",
+            "notepad",
+            "메모장",
+            "보고서",
+            "docs",
+            "sheets",
+            "slides",
+            "pdf",
+            "outlook",
+        )
+    ):
+        return "docs"
+    return "browser"
+
+
+def _load_proactive_ai_config(balance_path: Optional[Union[str, Path]] = None) -> dict[str, Any]:
+    defaults: dict[str, Any] = {
+        "whisper_max_chars": 25,
+        "whisper_duration_ms": 3000,
+        "whisper_cooldown_sec": 600,
+        "diary_hours": [12, 18],
+    }
+    try:
+        from core.fun_loop_v25 import BalanceConfigLoader
+
+        cfg = BalanceConfigLoader(balance_path).get("proactive_ai", default={})
+        if isinstance(cfg, dict):
+            defaults.update(cfg)
+    except Exception:
+        pass
+    return defaults
+
+
+class ProactiveWhisperEngine:
+    """Quiet, opt-in-safe proactive micro-whisper engine (REQ-07.2, NFR-01, NFR-02)."""
+
+    def __init__(
+        self,
+        balance_path: Optional[Union[str, Path]] = None,
+        event_bus: Optional[Any] = None,
+    ) -> None:
+        self._balance_path = Path(balance_path) if balance_path is not None else None
+        self.event_bus = event_bus
+        self._last_whisper_ts: Optional[float] = None
+        self._template_cursor: int = 0
+
+    def _cfg(self) -> dict[str, Any]:
+        return _load_proactive_ai_config(self._balance_path)
+
+    @property
+    def max_chars(self) -> int:
+        return max(1, min(25, int(self._cfg().get("whisper_max_chars", 25))))
+
+    @property
+    def duration_ms(self) -> int:
+        return max(1000, min(5000, int(self._cfg().get("whisper_duration_ms", 3000))))
+
+    @property
+    def cooldown_sec(self) -> float:
+        return max(1.0, float(self._cfg().get("whisper_cooldown_sec", 600)))
+
+    @staticmethod
+    def is_suppressed(
+        *,
+        fullscreen: bool = False,
+        focus_dnd: bool = False,
+        zen_mode: bool = False,
+        ghost_mode: bool = False,
+        work_safe: bool = False,
+    ) -> bool:
+        return bool(fullscreen or focus_dnd or zen_mode or ghost_mode or work_safe)
+
+    def truncate_whisper(self, text: str) -> str:
+        clean = " ".join(str(text or "").split()).strip()
+        limit = self.max_chars
+        if len(clean) <= limit:
+            return clean
+        return clean[:limit].rstrip()
+
+    def maybe_whisper(
+        self,
+        raw_window_title: str = "",
+        *,
+        now_ts: Optional[float] = None,
+        fullscreen: bool = False,
+        focus_dnd: bool = False,
+        zen_mode: bool = False,
+        ghost_mode: bool = False,
+        work_safe: bool = False,
+        custom_text: Optional[str] = None,
+        trigger_reason: str = "idle_check",
+    ) -> Optional[dict[str, Any]]:
+        """Classifies raw_window_title -> 4 categories (discarding raw title) and emits `v25.proactive_whisper`."""
+        category = classify_window_category_nfr01(raw_window_title)
+        raw_window_title = ""  # NFR-01: immediately discard raw window title
+
+        if self.is_suppressed(
+            fullscreen=fullscreen,
+            focus_dnd=focus_dnd,
+            zen_mode=zen_mode,
+            ghost_mode=ghost_mode,
+            work_safe=work_safe,
+        ):
+            return None
+
+        ts = float(time.time() if now_ts is None else now_ts)
+        if self._last_whisper_ts is not None and (ts - self._last_whisper_ts) < self.cooldown_sec:
+            return None
+
+        if custom_text is not None and str(custom_text).strip():
+            chosen = str(custom_text)
+        else:
+            pool = _WHISPER_TEMPLATES_BY_CATEGORY[category]
+            chosen = pool[self._template_cursor % len(pool)]
+            self._template_cursor += 1
+
+        text = self.truncate_whisper(chosen)
+        if not text:
+            text = self.truncate_whisper("잠깐 숨 돌리며 쉬어가요.")
+
+        self._last_whisper_ts = ts
+        payload: dict[str, Any] = {
+            "text": text,
+            "category": category,
+            "duration_ms": self.duration_ms,
+            "trigger_reason": str(trigger_reason or "idle_check"),
+            "sfx_key": "whisper_soft",
+            "ts": ts,
+        }
+        if self.event_bus is not None and hasattr(self.event_bus, "publish"):
+            self.event_bus.publish("v25.proactive_whisper", payload)
+        return payload
+
+
+def should_trigger_daily_diary(
+    now_dt: Optional[datetime.datetime] = None,
+    triggered_slots: Optional[set[str]] = None,
+    balance_path: Optional[Union[str, Path]] = None,
+) -> Optional[int]:
+    """Returns matching diary hour (e.g. 12 or 18) if not yet triggered today, else None."""
+    dt = now_dt or datetime.datetime.now()
+    cfg = _load_proactive_ai_config(balance_path)
+    hours = [int(h) for h in (cfg.get("diary_hours") or [12, 18])]
+    if dt.hour not in hours:
+        return None
+    slot_key = f"{dt.strftime('%Y-%m-%d')}:{dt.hour}"
+    if triggered_slots is not None and slot_key in triggered_slots:
+        return None
+    return int(dt.hour)
+
+
+def _offline_daily_diary_lines(
+    keystrokes: int,
+    focus_minutes: int,
+    cairn_stones: int,
+    visitors: int,
+    diary_hour: int,
+) -> list[str]:
+    slot_label = "정오 중간 기록" if diary_hour <= 14 else "퇴근 마무리 기록"
+    line1 = f"오늘 {slot_label}: 타건 {keystrokes:,}회와 집중 {focus_minutes}분을 차곡차곡 쌓았어요."
+    if cairn_stones > 0 or visitors > 0:
+        line2 = f"돌탑 {cairn_stones}개와 방문 손님 {visitors}명이 책상 위 하루를 따뜻하게 채워줬어요."
+    else:
+        line2 = "고요한 책상 위에서 돌탑과 쉼터를 지키며 차분한 흐름을 이어갔어요."
+    if focus_minutes >= 50:
+        line3 = "충분히 몰입한 하루였어요, 어깨 힘 빼고 포근하게 쉬어가요."
+    else:
+        line3 = "오늘 걸음도 정말 소중해요, 남은 시간도 무리 없이 편안히 보내요."
+    return [line1, line2, line3]
+
+
+def _try_llm_daily_diary_lines(
+    llm_client: Any,
+    keystrokes: int,
+    focus_minutes: int,
+    cairn_stones: int,
+    visitors: int,
+) -> Optional[list[str]]:
+    if llm_client is None:
+        return None
+    prompt = (
+        f"오늘 업무 통계(타건 {keystrokes}회, 집중 {focus_minutes}분, 돌탑 {cairn_stones}개, 방문객 {visitors}명)를 "
+        "따뜻한 한국어 정확히 3줄 일기로 요약해 주세요."
+    )
+    try:
+        raw: Any = None
+        if callable(llm_client):
+            raw = llm_client(prompt)
+        elif hasattr(llm_client, "generate") and callable(llm_client.generate):
+            raw = llm_client.generate(prompt)
+        elif hasattr(llm_client, "chat") and callable(llm_client.chat):
+            raw = llm_client.chat(prompt)
+        if not isinstance(raw, str) or not raw.strip():
+            return None
+        lines = [ln.strip().lstrip("-•0123456789. ") for ln in raw.splitlines() if ln.strip()]
+        if len(lines) == 3 and all(len(ln) >= 4 for ln in lines):
+            return [ln[:120] for ln in lines]
+    except Exception:
+        return None
+    return None
+
+
+def generate_daily_diary_card(
+    stats: Mapping[str, Any],
+    llm_client: Optional[Any] = None,
+    event_bus: Optional[Any] = None,
+    now_dt: Optional[datetime.datetime] = None,
+    memory_store: Optional[Any] = None,
+    balance_path: Optional[Union[str, Path]] = None,
+) -> dict[str, Any]:
+    """Generates 'Today's 3-Line Work Diary' with 100% offline Korean fallback (REQ-07.3, NFR-02)."""
+    dt = now_dt or datetime.datetime.now()
+    cfg = _load_proactive_ai_config(balance_path)
+    hours = sorted(int(h) for h in (cfg.get("diary_hours") or [12, 18])) or [12, 18]
+    if dt.hour in hours:
+        diary_hour = dt.hour
+    else:
+        diary_hour = hours[0] if dt.hour < (sum(hours) / len(hours)) else hours[-1]
+
+    s = dict(stats or {})
+    keystrokes = max(0, int(s.get("keystrokes", s.get("keys", 0)) or 0))
+    if "focus_minutes" in s and s["focus_minutes"] is not None:
+        focus_minutes = max(0, min(1440, int(s["focus_minutes"])))
+    else:
+        focus_minutes = max(0, min(1440, int(float(s.get("focus_seconds", 0) or 0) // 60)))
+    cairn_stones = max(0, int(s.get("cairn_stones", s.get("stones", 0)) or 0))
+    visitors = max(0, int(s.get("visitors", s.get("visitors_count", 0)) or 0))
+    seeds_today = max(0, int(s.get("seeds_today", s.get("work_seeds", 0)) or 0))
+
+    dom = str(s.get("dominant_axis", "focus") or "focus").strip()
+    dominant_axis = dom if dom in _VALID_DIARY_AXES else "focus"
+
+    llm_lines = _try_llm_daily_diary_lines(llm_client, keystrokes, focus_minutes, cairn_stones, visitors)
+    if llm_lines is not None:
+        lines = llm_lines
+        source = "llm"
+    else:
+        lines = _offline_daily_diary_lines(keystrokes, focus_minutes, cairn_stones, visitors, diary_hour)
+        source = "offline_template"
+
+    ts = float(dt.timestamp())
+    card: dict[str, Any] = {
+        "date": dt.strftime("%Y-%m-%d"),
+        "diary_hour": diary_hour,
+        "lines": list(lines),
+        "text": "\n".join(lines),
+        "summary_line": lines[0][:120],
+        "seeds_today": seeds_today,
+        "focus_minutes": focus_minutes,
+        "keystrokes": keystrokes,
+        "cairn_stones": cairn_stones,
+        "visitors": visitors,
+        "dominant_axis": dominant_axis,
+        "source": source,
+        "ts": ts,
+    }
+
+    if memory_store is not None and hasattr(memory_store, "record_daily_diary"):
+        try:
+            memory_store.record_daily_diary(card)
+        except Exception:
+            pass
+
+    if event_bus is not None and hasattr(event_bus, "publish"):
+        event_bus.publish("v25.daily_diary_ready", card)
+
+    return card

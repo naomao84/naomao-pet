@@ -223,8 +223,8 @@ def main() -> int:
         # 6. RadialFloatingMenu (7 nodes, 3 clusters, 6px pulse dot, 0-FPS zen pause, _exp_pill_rect > 50)
         radial = RadialFloatingMenu(dummy_pet)
         assert bool(radial.windowFlags() & Qt.WindowType.WindowDoesNotAcceptFocus)
-        assert len(radial.BUTTON_SPECS) == 7
-        assert set(k for k, *_ in radial.BUTTON_SPECS) == {"wardrobe", "chat", "cleaner", "ghost", "zen", "diorama", "world"}
+        assert len(radial.BUTTON_SPECS) == 4
+        assert set(k for k, *_ in radial.BUTTON_SPECS) == {"focus", "diorama", "codex", "settings"}
         assert radial._has_unclaimed_reward() is True
         radial.open_around_pet()
         radial._progress = 1.0

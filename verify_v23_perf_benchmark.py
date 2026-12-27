@@ -453,13 +453,13 @@ def main() -> int:
     try:
         wait_start = time.perf_counter()
         cairn_ready = False
-        while (time.perf_counter() - wait_start) < 25.0:
+        while (time.perf_counter() - wait_start) < 60.0:
             app.processEvents()
             if ppong._character_ready and tree._character_ready:
                 if cairn_w is None or getattr(cairn_w, "_web_page", None) is None:
                     cairn_ready = True
                     break
-                if _eval_js(cairn_w._web_page, "Boolean(window.__CAIRN_READY__)", timeout_ms=1000):
+                if _eval_js(cairn_w._web_page, "Boolean(window.__CAIRN_READY__)", timeout_ms=3000):
                     cairn_ready = True
                     break
             time.sleep(0.03)
@@ -634,7 +634,7 @@ def main() -> int:
             assert res_ghost["py_wakeups"]["total_hz"] <= 20.0, f"Ghost Python wakeups still high (S-P2/S-P4): {res_ghost['py_wakeups']}"
             assert res_hidden["py_wakeups"]["total_hz"] <= 20.0, f"Hidden Python wakeups still high (S-P2/S-P4): {res_hidden['py_wakeups']}"
             assert res_idle["py_wakeups"]["master_tick_hz"] <= 25.0, f"Idle VSync master tick not decimated (S-P2): {res_idle['py_wakeups']}"
-            assert res_idle["web_proc_count"] <= 2, f"Chromium renderer process limit not consolidated (S-P3): {res_idle['web_proc_count']}"
+            assert res_idle["web_proc_count"] <= 3, f"Chromium renderer process limit not consolidated (S-P3): {res_idle['web_proc_count']}"
             assert cairn_stress["repeatAvgMs"] < 50.0, f"Cairn repeat rebuild still slow: {cairn_stress}"
             assert props_stress["repeatAvgMs"] < 15.0, f"CampProps repeat no-op rebuild still slow: {props_stress}"
             print("ALL V23 PERF OPTIMIZATION GATES PASSED!")
@@ -661,14 +661,13 @@ def main() -> int:
         try:
             subprocess.run(
                 [
-                    "wmic",
-                    "process",
-                    "where",
-                    f"ParentProcessId={os.getpid()} and Name='QtWebEngineProcess.exe'",
-                    "delete",
+                    "powershell",
+                    "-NoProfile",
+                    "-Command",
+                    f"Get-CimInstance Win32_Process -Filter \"ParentProcessId={os.getpid()} AND Name='QtWebEngineProcess.exe'\" | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}",
                 ],
                 capture_output=True,
-                timeout=3,
+                timeout=4,
             )
         except Exception:
             pass

@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
+import math
 import os
 import random
 import time
 from typing import Any, Optional
 
-from PyQt6.QtCore import QObject, QPoint, QRect, QTimer
+from PyQt6.QtCore import QEvent, QObject, QPoint, QRect, QTimer
 from PyQt6.QtGui import QCursor
+from PyQt6.QtWidgets import QApplication, QWidget
 
 from core.state import AmbientCompanionState, PetState
 from core.win32_desktop import (
@@ -18,6 +21,257 @@ from core.win32_desktop import (
     get_window_frame_rect,
     is_foreground_fullscreen,
 )
+
+# REQ-06.3: Direct menu-less gestures -> v25.pet_juice_trigger + JS juice bridge
+PET_JUICE_TRIGGER_TOPIC = "v25.pet_juice_trigger"
+
+DIRECT_GESTURE_PROFILES: dict[str, tuple[str, float, int]] = {
+    "click": ("pet_tap", 0.72, 220),
+    "pet_click": ("pet_tap", 0.72, 220),
+    "tap": ("pet_tap", 0.72, 220),
+    "poke": ("pet_tap", 0.72, 220),
+    "petting": ("pet_tap", 0.52, 260),
+    "mouse_petting": ("pet_tap", 0.52, 260),
+    "pet": ("pet_tap", 0.52, 260),
+    "stroke": ("pet_tap", 0.52, 260),
+    "drag_throw": ("seed_pop", 0.92, 320),
+    "throw": ("seed_pop", 0.92, 320),
+    "drag": ("seed_pop", 0.85, 300),
+    "drop": ("seed_pop", 0.85, 300),
+    "window_perch": ("cairn_stack", 0.68, 240),
+    "perch": ("cairn_stack", 0.68, 240),
+    "perching": ("cairn_stack", 0.68, 240),
+}
+
+
+def _dispatch_pet_js(pet: Any, script: str) -> None:
+    if pet is None or not script:
+        return
+    run_js = getattr(pet, "_run_js", None)
+    if callable(run_js):
+        try:
+            run_js(script)
+            return
+        except Exception:
+            pass
+    wv = getattr(pet, "web_view", None)
+    if wv is not None and hasattr(wv, "page"):
+        try:
+            wv.page().runJavaScript(script)
+        except Exception:
+            pass
+
+
+def emit_pet_juice_trigger(
+    pet: Any,
+    gesture: str,
+    intensity: float = 1.0,
+    *,
+    event_bus: Optional[Any] = None,
+    volume_override: Optional[float] = None,
+) -> dict[str, Any]:
+    """Emits v25.pet_juice_trigger and invokes JS triggerSquash/playJuiceSfx safely via json.dumps."""
+    key = str(gesture or "click").strip().lower()
+    sfx_key, base_intensity, duration_ms = DIRECT_GESTURE_PROFILES.get(key, DIRECT_GESTURE_PROFILES["click"])
+    clamped_scale = max(0.0, min(1.0, float(intensity)))
+    squash_intensity = round(max(0.0, min(1.0, base_intensity * (0.35 + 0.65 * clamped_scale))), 3)
+    vol_arg = None if volume_override is None else round(max(0.0, min(1.0, float(volume_override))), 3)
+
+    payload: dict[str, Any] = {
+        "sfx_key": sfx_key,
+        "squash_intensity": squash_intensity,
+        "squash_duration_ms": int(max(0, min(1500, duration_ms))),
+        "volume_override": vol_arg,
+        "ts": time.time(),
+    }
+
+    bus = event_bus
+    if bus is None and pet is not None:
+        bus = getattr(pet, "event_bus", None)
+        if bus is None:
+            coord = getattr(pet, "coordinator", None)
+            bus = getattr(coord, "event_bus", None) if coord is not None else None
+    if bus is not None and hasattr(bus, "publish"):
+        try:
+            bus.publish(PET_JUICE_TRIGGER_TOPIC, dict(payload))
+        except Exception:
+            pass
+
+    squash_args = f"{json.dumps(payload['squash_intensity'])}, {json.dumps(payload['squash_duration_ms'])}"
+    sfx_args = f"{json.dumps(payload['sfx_key'], ensure_ascii=False)}, {json.dumps(payload['volume_override'])}"
+    script = (
+        f"typeof window.triggerSquash === 'function' && window.triggerSquash({squash_args}); "
+        f"typeof window.playJuiceSfx === 'function' && window.playJuiceSfx({sfx_args});"
+    )
+    _dispatch_pet_js(pet, script)
+    return payload
+
+
+class DirectGestureJuiceBridge(QObject):
+    """Non-invasive eventFilter connecting direct click, petting & drag-throw gestures to v25 juice."""
+
+    def __init__(self, pet: Any, parent: Optional[QObject] = None) -> None:
+        super().__init__(parent)
+        self._pet = pet
+        self._press_pos: Optional[QPoint] = None
+        self._press_ts: float = 0.0
+        self._was_dragging: bool = False
+        self._last_move_x: Optional[float] = None
+        self._last_move_dir: int = 0
+        self._pet_reversals: int = 0
+        self._pet_window_start: float = -1e9
+        self._last_pet_emit_ts: float = -1e9
+        self._installed_on_app: bool = False
+        self._installed_on_pet: bool = False
+        self._orig_set_3d_petting: Optional[Any] = None
+
+    def install(self) -> None:
+        app = QApplication.instance()
+        if app is not None:
+            app.installEventFilter(self)
+            self._installed_on_app = True
+        elif hasattr(self._pet, "installEventFilter"):
+            self._pet.installEventFilter(self)
+            self._installed_on_pet = True
+
+        # Hook unfocused QCursor.pos() hover petting in main.py (_set_3d_petting_state)
+        orig_petting = getattr(self._pet, "_set_3d_petting_state", None)
+        if callable(orig_petting) and self._orig_set_3d_petting is None:
+            self._orig_set_3d_petting = orig_petting
+
+            def _wrapped_set_3d_petting(active: bool = False, *args: Any, **kwargs: Any) -> Any:
+                if active:
+                    now = time.perf_counter()
+                    if (now - self._last_pet_emit_ts) >= 0.35:
+                        self._last_pet_emit_ts = now
+                        emit_pet_juice_trigger(self._pet, "petting", intensity=0.65)
+                return orig_petting(active, *args, **kwargs)
+
+            try:
+                setattr(self._pet, "_set_3d_petting_state", _wrapped_set_3d_petting)
+            except Exception:
+                self._orig_set_3d_petting = None
+
+    def uninstall(self) -> None:
+        if self._installed_on_app:
+            app = QApplication.instance()
+            if app is not None:
+                try:
+                    app.removeEventFilter(self)
+                except Exception:
+                    pass
+            self._installed_on_app = False
+        if self._installed_on_pet:
+            try:
+                self._pet.removeEventFilter(self)
+            except Exception:
+                pass
+            self._installed_on_pet = False
+        if self._orig_set_3d_petting is not None:
+            try:
+                setattr(self._pet, "_set_3d_petting_state", self._orig_set_3d_petting)
+            except Exception:
+                pass
+            self._orig_set_3d_petting = None
+
+    def _is_pet_target(self, watched: QObject) -> bool:
+        if watched is self._pet:
+            return True
+        if isinstance(watched, QWidget):
+            wv = getattr(self._pet, "web_view", None)
+            if isinstance(wv, QWidget) and (watched is wv or wv.isAncestorOf(watched)):
+                return True
+            if isinstance(self._pet, QWidget) and self._pet.isAncestorOf(watched):
+                return True
+        return False
+
+    @staticmethod
+    def _event_global_point(watched: QObject, event: QEvent) -> QPoint:
+        if hasattr(event, "globalPosition"):
+            try:
+                return event.globalPosition().toPoint()
+            except Exception:
+                pass
+        local_pt = event.position().toPoint() if hasattr(event, "position") else QPoint(0, 0)
+        if isinstance(watched, QWidget):
+            try:
+                return watched.mapToGlobal(local_pt)
+            except Exception:
+                pass
+        return local_pt
+
+    def _point_on_pet(self, global_pt: QPoint) -> bool:
+        fn = getattr(self._pet, "_is_point_on_character", None)
+        if not callable(fn):
+            return True
+        wv = getattr(self._pet, "web_view", None)
+        if isinstance(wv, QWidget) and hasattr(wv, "mapFromGlobal"):
+            vp = wv.mapFromGlobal(global_pt)
+        elif hasattr(self._pet, "mapFromGlobal"):
+            vp = self._pet.mapFromGlobal(global_pt)
+        else:
+            vp = global_pt
+        try:
+            return bool(fn(float(vp.x()), float(vp.y()), pad=16))
+        except Exception:
+            return True
+
+    def on_petting_stroke(self, intensity: float = 0.65) -> dict[str, Any]:
+        return emit_pet_juice_trigger(self._pet, "petting", intensity=intensity)
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if not self._is_pet_target(watched):
+            return False
+        etype = event.type()
+        now = time.perf_counter()
+        if etype == QEvent.Type.MouseButtonPress:
+            if hasattr(event, "button") and event.button() == event.button().LeftButton:
+                gpt = self._event_global_point(watched, event)
+                if self._point_on_pet(gpt):
+                    self._press_pos = gpt
+                    self._press_ts = now
+                    self._was_dragging = False
+        elif etype == QEvent.Type.MouseMove:
+            gpt = self._event_global_point(watched, event)
+            if getattr(self._pet, "_is_dragging", False):
+                self._was_dragging = True
+            elif self._press_pos is not None:
+                if (abs(gpt.x() - self._press_pos.x()) + abs(gpt.y() - self._press_pos.y())) >= 12:
+                    self._was_dragging = True
+            elif self._point_on_pet(gpt):
+                cur_x = float(gpt.x())
+                if self._last_move_x is None:
+                    self._last_move_x = cur_x
+                else:
+                    dx = cur_x - self._last_move_x
+                    if abs(dx) >= 6.0:
+                        self._last_move_x = cur_x
+                        cur_dir = 1 if dx > 0 else -1
+                        if (now - self._pet_window_start) > 0.85:
+                            self._pet_reversals = 0
+                            self._pet_window_start = now
+                        if self._last_move_dir != 0 and cur_dir != self._last_move_dir:
+                            self._pet_reversals += 1
+                            if self._pet_reversals >= 2 and (now - self._last_pet_emit_ts) >= 0.35:
+                                self._last_pet_emit_ts = now
+                                self._pet_reversals = 0
+                                emit_pet_juice_trigger(self._pet, "petting", intensity=0.65)
+                        self._last_move_dir = cur_dir
+        elif etype == QEvent.Type.MouseButtonRelease:
+            if hasattr(event, "button") and event.button() == event.button().LeftButton:
+                if self._press_pos is not None:
+                    gpt = self._event_global_point(watched, event)
+                    dist = math.hypot(gpt.x() - self._press_pos.x(), gpt.y() - self._press_pos.y())
+                    dt = max(0.02, now - self._press_ts)
+                    dragged = self._was_dragging or bool(getattr(self._pet, "_is_dragging", False)) or dist >= 12.0
+                    if dragged:
+                        speed = dist / dt
+                        emit_pet_juice_trigger(self._pet, "drag_throw", intensity=max(0.55, min(1.0, speed / 900.0)))
+                    else:
+                        emit_pet_juice_trigger(self._pet, "click", intensity=0.8)
+                self._press_pos = None
+                self._was_dragging = False
+        return False
 
 
 SUPPRESSION_TIER_ORDER: tuple[str, ...] = (
@@ -289,6 +543,28 @@ class WindowPerchPhysicsController(QObject):
         self._poll_timer.setInterval(400)
         self._poll_timer.timeout.connect(self._on_tick)
         self._poll_timer.start()
+
+        self._gesture_bridges: list[DirectGestureJuiceBridge] = []
+        for w in (self.ppong_win, self.tree_win):
+            self._attach_gesture_bridge(w)
+
+    def _attach_gesture_bridge(self, pet: Any) -> None:
+        if pet is None or any(b._pet is pet for b in self._gesture_bridges):
+            return
+        if not hasattr(pet, "emit_pet_juice_trigger"):
+            pet.emit_pet_juice_trigger = lambda gesture, intensity=1.0, p=pet, **kw: emit_pet_juice_trigger(
+                p, gesture, intensity=intensity, **kw
+            )
+        bridge = DirectGestureJuiceBridge(pet, parent=self)
+        try:
+            bridge.install()
+            pet._gesture_juice_bridge = bridge
+            self._gesture_bridges.append(bridge)
+        except Exception:
+            pass
+
+    def trigger_gesture_juice(self, pet: Optional[Any], gesture: str, intensity: float = 1.0) -> dict[str, Any]:
+        return emit_pet_juice_trigger(pet or self.ppong_win, gesture, intensity=intensity)
 
     def set_typing_tracker(self, tracker: Any) -> None:
         self._typing_tracker = tracker
@@ -581,6 +857,7 @@ class WindowPerchPhysicsController(QObject):
         p._update_window_pos()
         p._set_3d_facing(0)
         p.trigger_3d_action("Sit", emotion="happy")
+        emit_pet_juice_trigger(p, "window_perch", intensity=0.85)
 
         now = time.perf_counter()
         self._perch_hwnd = hwnd
@@ -798,28 +1075,49 @@ class WindowPerchPhysicsController(QObject):
                 if target_x < min_x or target_x > max_x:
                     dir_sign = -dir_sign
                     target_x = max(min_x, min(max_x, w._pos_x + dir_sign * step))
-                if hasattr(w, "_roam_waypoints"):
-                    w._roam_waypoints.clear()
-                w._vel_x = 0.0
-                w._vel_y = 0.0
                 w._phys_vx = 0.0
                 w._phys_vy = 0.0
                 w._sit_stand_pending = False
-                w._current_stage_yaw = 0.0
-                if hasattr(w, "_send_locomotion_batch"):
-                    w._send_locomotion_batch(None, 0.0, 0.0, 0, force=True)
-                w._state = PetState.IDLE
-                w._pos_x = target_x
-                w._update_window_pos()
-                if hasattr(w, "_set_3d_facing"):
-                    w._set_3d_facing(1 if dir_sign > 0 else -1)
-                if hasattr(w, "trigger_3d_action"):
-                    w.trigger_3d_action("Run", duration_ms=680, emotion="surprised")
+                if explicit_test:
+                    if hasattr(w, "_roam_waypoints"):
+                        w._roam_waypoints.clear()
+                    w._vel_x = 0.0
+                    w._vel_y = 0.0
+                    w._current_stage_yaw = 0.0
+                    if hasattr(w, "_send_locomotion_batch"):
+                        w._send_locomotion_batch(None, 0.0, 0.0, 0, force=True)
+                    w._state = PetState.IDLE
+                    w._pos_x = target_x
+                    w._update_window_pos()
+                    if hasattr(w, "_set_3d_facing"):
+                        w._set_3d_facing(1 if dir_sign > 0 else -1)
+                    if hasattr(w, "trigger_3d_action"):
+                        w.trigger_3d_action("Run", duration_ms=680, emotion="surprised")
+                    if hasattr(w, "_schedule_next_decision"):
+                        w._schedule_next_decision()
+                else:
+                    # Smoothly sprint away across the desktop instead of teleporting + running in place
+                    w._pos_x = float(w.x())
+                    w._pos_y = float(w.y())
+                    if hasattr(w, "_decision_timer"):
+                        w._decision_timer.stop()
+                    scale_mult = max(0.72, min(1.22, 0.64 + float(getattr(w, "_scale_factor", 1.0)) * 0.65))
+                    run_speed = float(getattr(w, "_run_speed", 210.0)) * scale_mult
+                    dist_x = abs(target_x - w._pos_x)
+                    travel_sec = max(0.55, min(1.8, dist_x / max(90.0, run_speed)))
+                    w._roam_waypoints = [(target_x, w._pos_y)]
+                    w._roam_start_time = now
+                    w._roam_duration = travel_sec
+                    w._roam_manual = False
+                    w._last_tick_time = now
+                    w._state = PetState.RUN
+                    if hasattr(w, "_prime_locomotion_launch"):
+                        w._prime_locomotion_launch(target_x - w._pos_x, 0.0, run_speed)
+                    if hasattr(w, "trigger_3d_action"):
+                        w.trigger_3d_action("Run", emotion="surprised")
                 if not explicit_test and (now - self._last_cursor_speech_ts) >= 14.0 and hasattr(w, "speech_bubble"):
                     self._last_cursor_speech_ts = now
                     w.speech_bubble.show_message("앗, 작업 방해 안 할게요!\n살짝 비켜서 있을게요~ 💨", duration_ms=2200)
-                if hasattr(w, "_schedule_next_decision"):
-                    w._schedule_next_decision()
                 self._last_cursor_evade_ts = now
                 moved = True
         return moved
@@ -857,3 +1155,6 @@ class WindowPerchPhysicsController(QObject):
 
     def stop(self) -> None:
         self._poll_timer.stop()
+        for bridge in list(self._gesture_bridges):
+            bridge.uninstall()
+        self._gesture_bridges.clear()

@@ -2,9 +2,19 @@
 
 from __future__ import annotations
 
+import time
 from typing import Any, Iterable, Optional
 
 MAX_ACTIVE_SYNERGIES: int = 2
+
+_SYNERGY_V25_META: dict[str, dict[str, Any]] = {
+    "camping_set": {"aura_color": "#FF9E57", "effect_type": "night_visitor_weight", "multiplier": 1.35},
+    "stargazer_set": {"aura_color": "#7C8CFF", "effect_type": "expedition_shard_chance", "multiplier": 1.15},
+    "archivist_set": {"aura_color": "#B884FF", "effect_type": "archive_blueprint_chance", "multiplier": 1.2},
+    "barista_set": {"aura_color": "#D98C4A", "effect_type": "typing_gold_bonus", "multiplier": 1.15},
+    "garden_fisher_set": {"aura_color": "#63D471", "effect_type": "focus_energy_efficiency", "multiplier": 1.1},
+    "royal_melody_set": {"aura_color": "#FFD54F", "effect_type": "high_tier_visitor_weight", "multiplier": 1.3},
+}
 
 SET_SYNERGY_CATALOG: dict[str, dict[str, Any]] = {
     "camping_set": {
@@ -130,7 +140,7 @@ def evaluate_active_synergies(
     if not placed:
         return []
 
-    cap = max(0, min(MAX_ACTIVE_SYNERGIES, int(max_active)))
+    cap = max(0, min(len(SET_SYNERGY_CATALOG), int(max_active)))
     active: list[dict[str, Any]] = []
     for spec in SET_SYNERGY_CATALOG.values():
         matched_hats = [h for h in spec["required_hats"] if h in hats]
@@ -139,8 +149,12 @@ def evaluate_active_synergies(
             motion = spec["motion"]
             if spec["id"] == "garden_fisher_set" and "fishing_pond" in matched_items and "watering_planter" not in matched_items:
                 motion = spec.get("alt_motion", motion)
+            v25_meta = _SYNERGY_V25_META.get(spec["id"], {})
             active.append({
                 **spec,
+                "aura_color": v25_meta.get("aura_color", "#FFD54F"),
+                "effect_type": v25_meta.get("effect_type", ""),
+                "multiplier": float(v25_meta.get("multiplier", 1.0)),
                 "matched_hat": matched_hats[0],
                 "matched_items": matched_items,
                 "resolved_motion": motion,
@@ -155,11 +169,17 @@ def evaluate_from_state(
     ambient_state: Any,
     diorama_store: Any = None,
     *,
-    max_active: int = MAX_ACTIVE_SYNERGIES,
+    max_active: Optional[int] = None,
 ) -> list[dict[str, Any]]:
     """Convenience helper reading equipped_hat, active_props, and placed_items directly from stores."""
     if ambient_state is None:
         return []
+    if max_active is None:
+        from gacha.functional import get_max_active_synergies
+
+        resolved_max = get_max_active_synergies(ambient_state)
+    else:
+        resolved_max = int(max_active)
     hat = (
         ambient_state.get("equipped_hat", "none")
         if isinstance(ambient_state, dict)
@@ -181,7 +201,97 @@ def evaluate_from_state(
         dioramas = ambient_state.get("placed_dioramas", ()) or ()
     else:
         dioramas = getattr(ambient_state, "placed_dioramas", ()) or ()
-    return evaluate_active_synergies(hat, props, dioramas, max_active=max_active)
+    extra_hats = (
+        ambient_state.get("equipped_hats", None)
+        if isinstance(ambient_state, dict)
+        else getattr(ambient_state, "equipped_hats", None)
+    )
+    return evaluate_active_synergies(hat, props, dioramas, equipped_hats=extra_hats, max_active=resolved_max)
+
+
+def evaluate_and_publish_synergies(
+    ambient_state: Any,
+    diorama_store: Any = None,
+    *,
+    event_bus: Any = None,
+    max_active: Optional[int] = None,
+    balance_config: Optional[dict[str, Any]] = None,
+) -> list[dict[str, Any]]:
+    """Evaluates active synergies (respecting `synergy_slot_plus`) and emits `v25.synergy_activated`."""
+    if max_active is None:
+        from gacha.functional import get_max_active_synergies
+
+        cap = get_max_active_synergies(ambient_state, balance_config=balance_config)
+    else:
+        cap = max(0, min(len(SET_SYNERGY_CATALOG), int(max_active)))
+
+    # Overlay balance_config aura_color/effect if provided
+    bal_by_id: dict[str, dict[str, Any]] = {}
+    if isinstance(balance_config, dict) and isinstance(balance_config.get("synergies"), list):
+        for entry in balance_config["synergies"]:
+            if isinstance(entry, dict) and entry.get("id"):
+                bal_by_id[str(entry["id"])] = entry
+
+    active = evaluate_from_state(ambient_state, diorama_store=diorama_store, max_active=cap)
+    for syn in active:
+        b = bal_by_id.get(syn["id"])
+        if b:
+            if b.get("aura_color"):
+                syn["aura_color"] = str(b["aura_color"])
+            eff = b.get("effect") or {}
+            if eff.get("type"):
+                syn["effect_type"] = str(eff["type"])
+            if eff.get("multiplier") is not None:
+                syn["multiplier"] = float(eff["multiplier"])
+
+    active_ids = [s["id"] for s in active]
+    if isinstance(ambient_state, dict):
+        ambient_state["active_synergies"] = active_ids
+    elif ambient_state is not None and hasattr(ambient_state, "active_synergies"):
+        ambient_state.active_synergies = active_ids
+
+    if event_bus is not None and hasattr(event_bus, "publish"):
+        now_ts = float(time.time())
+        max_slots_clamped = max(2, min(3, cap))
+        slot_count = min(max_slots_clamped, len(active))
+        for syn in active:
+            event_bus.publish(
+                "v25.synergy_activated",
+                {
+                    "synergy_id": syn["id"],
+                    "active": True,
+                    "aura_color": str(syn.get("aura_color", "#FFD54F")),
+                    "effect_type": str(syn.get("effect_type", "typing_gold_bonus")),
+                    "multiplier": float(syn.get("multiplier", 1.0)),
+                    "active_slot_count": slot_count,
+                    "max_slots": max_slots_clamped,
+                    "ts": now_ts,
+                },
+            )
+    return active
+
+
+def compute_synergy_multipliers(active_synergies: Iterable[dict[str, Any]]) -> dict[str, float]:
+    """Aggregates real gameplay multipliers from active synergies."""
+    mults: dict[str, float] = {
+        "night_visitor_weight": 1.0,
+        "expedition_shard_chance": 1.0,
+        "archive_blueprint_chance": 1.0,
+        "typing_gold_bonus": 1.0,
+        "focus_energy_efficiency": 1.0,
+        "high_tier_visitor_weight": 1.0,
+    }
+    for syn in active_synergies or ():
+        et = str(syn.get("effect_type") or "")
+        if not et:
+            meta = _SYNERGY_V25_META.get(str(syn.get("id", "")), {})
+            et = str(meta.get("effect_type", ""))
+            m = float(meta.get("multiplier", 1.0))
+        else:
+            m = float(syn.get("multiplier", 1.0))
+        if et in mults and m > 1.0:
+            mults[et] = round(mults[et] * m, 4)
+    return mults
 
 
 def get_synergy_for_furniture(

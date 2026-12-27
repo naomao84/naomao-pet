@@ -183,7 +183,7 @@ class MultiPetCoordinator(QObject):
         self.event_bus.subscribe("return_gift.granted", self._on_return_gift_granted)
         QTimer.singleShot(1800, self._check_startup_return_gift)
         self.perch_controller = WindowPerchPhysicsController(ppong_win, tree_win, shared_state, self.cairn_manager, parent=self)
-        self.visitor_manager = AmbientVisitorManager(ppong_win, shared_state, parent=self)
+        self.visitor_manager = AmbientVisitorManager(ppong_win, shared_state, parent=self, event_bus=self.event_bus)
         self.micro_toys = MicroToyDirector(shared_state, parent=self)
         self.office_theater = OfficeTheaterDirector(ppong_win, tree_win, shared_state, parent=self)
         self.office_theater.attach_event_bus(self.event_bus, self.world_store)
@@ -207,6 +207,195 @@ class MultiPetCoordinator(QObject):
         if alarm_mgr is not None and hasattr(alarm_mgr, "alarm_acknowledged"):
             alarm_mgr.alarm_acknowledged.connect(self._on_alarm_acknowledged)
 
+        self._init_v25_fun_runtime(shared_state)
+
+    def _init_v25_fun_runtime(self, shared_state: Any) -> None:
+        """Wires Stage 1-3 v25 FunLoopController, FunBridgeAdapter, CompactFunHudOverlay, and bus handlers."""
+        self._v25_unsubs: list[Any] = []
+        self._typing_tracker_v25: Optional[Any] = None
+        self.fun_bridge: Optional[Any] = None
+        self.fun_loop: Optional[Any] = None
+        self.compact_fun_hud: Optional[Any] = None
+
+        run_js = getattr(self.ppong_win, "_run_js", None)
+        try:
+            from core.fun_loop_v25 import FunBridgeAdapter, FunLoopController
+
+            self.fun_bridge = FunBridgeAdapter(run_js if callable(run_js) else (lambda _js: None))
+            self.fun_loop = FunLoopController(
+                shared_state,
+                self.world_store,
+                self.event_bus,
+                diorama_store=self.diorama_controller.store,
+                cairn_state=self.cairn_manager.state,
+            )
+        except Exception:
+            pass
+
+        try:
+            from ui.overlays import CompactFunHudOverlay
+
+            self.compact_fun_hud = CompactFunHudOverlay(
+                self.ppong_win,
+                run_js=run_js if callable(run_js) else None,
+                always_on_top=getattr(self.ppong_win, "_always_on_top", True),
+            )
+            self.compact_fun_hud.attach_event_bus(self.event_bus)
+            self.compact_fun_hud.hide()
+        except Exception:
+            pass
+
+        self._wire_v25_window_buses()
+
+        for topic, handler in (
+            ("v25.synergy_activated", self._on_v25_synergy_activated),
+            ("v25.pet_juice_trigger", self._on_v25_pet_juice_trigger),
+            ("v25.proactive_whisper", self._on_v25_proactive_whisper),
+            ("v25.outlook_story_event", self._on_v25_outlook_story_event),
+            ("v25.rare_visitor_spawned", self._on_v25_rare_visitor_spawned),
+        ):
+            unsub = self.event_bus.subscribe(topic, handler)
+            if callable(unsub):
+                self._v25_unsubs.append(unsub)
+
+    def _wire_v25_window_buses(self) -> None:
+        """Connects alarm_manager and outlook_hud on ppong_win to GameEventBus and focus hooks when present."""
+        for attr in ("alarm_manager", "outlook_hud"):
+            obj = getattr(self.ppong_win, attr, None)
+            if obj is not None and hasattr(obj, "set_event_bus"):
+                try:
+                    obj.set_event_bus(self.event_bus)
+                except Exception:
+                    pass
+        alarm_mgr = getattr(self.ppong_win, "alarm_manager", None)
+        if alarm_mgr is not None and hasattr(alarm_mgr, "set_focus_hooks"):
+            try:
+                alarm_mgr.set_focus_hooks(
+                    on_motion_change=self._on_v25_focus_motion,
+                    on_asmr_change=self._on_v25_focus_asmr,
+                )
+            except Exception:
+                pass
+
+    def _on_v25_focus_motion(self, active: bool, motion_name: str = "") -> None:
+        if self.is_focus_active():
+            return
+        if hasattr(self.ppong_win, "trigger_3d_action"):
+            action = str(motion_name or ("Sit" if active else "Idle"))
+            try:
+                self.ppong_win.trigger_3d_action(action, duration_ms=2400, emotion="calm" if active else "happy")
+            except Exception:
+                pass
+
+    def _on_v25_focus_asmr(self, layer_id: str, enabled: bool) -> None:
+        if self.fun_bridge is None:
+            return
+        try:
+            self.fun_bridge.set_asmr_layer(str(layer_id or "rain_soft"), 0.35 if enabled else 0.0, bool(enabled))
+        except Exception:
+            pass
+
+    def _on_v25_rare_visitor_spawned(self, _payload: Optional[dict[str, Any]] = None) -> None:
+        if self.fun_bridge is None:
+            return
+        try:
+            self.fun_bridge.play_juice_sfx("visitor_bell")
+        except Exception:
+            pass
+
+    def attach_v25_runtime(self, typing_tracker: Optional[Any] = None) -> None:
+        """Attaches GlobalTypingTracker and window services to the v25 GameEventBus."""
+        self._typing_tracker_v25 = typing_tracker
+        if typing_tracker is not None and hasattr(typing_tracker, "attach_event_bus"):
+            try:
+                typing_tracker.attach_event_bus(self.event_bus)
+            except Exception:
+                pass
+        self._wire_v25_window_buses()
+
+    def _on_v25_synergy_activated(self, payload: Optional[dict[str, Any]] = None) -> None:
+        if self.fun_bridge is None:
+            return
+        data = dict(payload or {})
+        synergy_id = str(data.get("synergy_id") or "none")
+        aura_hex = str(data.get("aura_color") or "#FFD54F")
+        active = bool(data.get("active", False))
+        try:
+            self.fun_bridge.apply_synergy_aura(synergy_id, aura_hex, active)
+        except Exception:
+            pass
+
+    def _on_v25_pet_juice_trigger(self, payload: Optional[dict[str, Any]] = None) -> None:
+        if self.fun_bridge is None:
+            return
+        data = dict(payload or {})
+        intensity = float(data.get("squash_intensity", 0.0) or 0.0)
+        duration_ms = int(data.get("squash_duration_ms", 0) or 0)
+        if intensity > 0.0 and duration_ms > 0:
+            try:
+                self.fun_bridge.trigger_squash(intensity, duration_ms)
+            except Exception:
+                pass
+        sfx_key = str(data.get("sfx_key") or "").strip()
+        if sfx_key:
+            try:
+                self.fun_bridge.play_juice_sfx(sfx_key, data.get("volume_override", None))
+            except Exception:
+                pass
+
+    def _on_v25_proactive_whisper(self, payload: Optional[dict[str, Any]] = None) -> None:
+        if self.is_focus_active():
+            return
+        data = dict(payload or {})
+        text = str(data.get("text") or "").strip()
+        if not text:
+            return
+        duration_ms = max(1000, min(5000, int(data.get("duration_ms", 3000) or 3000)))
+        bubble = getattr(self.ppong_win, "speech_bubble", None)
+        if bubble is not None and hasattr(bubble, "show_message"):
+            try:
+                bubble.show_message(text, duration_ms=duration_ms)
+            except Exception:
+                pass
+        sfx_key = str(data.get("sfx_key") or "").strip()
+        if sfx_key and self.fun_bridge is not None:
+            try:
+                self.fun_bridge.play_juice_sfx(sfx_key)
+            except Exception:
+                pass
+
+    def _on_v25_outlook_story_event(self, payload: Optional[dict[str, Any]] = None) -> None:
+        if self.is_focus_active():
+            return
+        data = dict(payload or {})
+        category = str(data.get("category") or "")
+        count = max(0, int(data.get("count", 0) or 0))
+        if category in ("mail_arrived", "inbox_burst"):
+            action, emotion = "Wave", "curious"
+            cue_text = f"새 편지 {count}통이 도착했어요! ✉️" if count > 0 else "새 편지가 도착했어요! ✉️"
+        elif category in ("meeting_soon", "meeting_start", "busy_block"):
+            action, emotion = "Jump", "happy"
+            cue_text = "곧 일정 시간이에요! ⏰"
+        else:
+            action, emotion = "HappySpin", "happy"
+            cue_text = "잠깐 숨 돌려도 좋아요 ✨"
+        if hasattr(self.ppong_win, "trigger_3d_action"):
+            try:
+                self.ppong_win.trigger_3d_action(action, duration_ms=2200, emotion=emotion)
+            except Exception:
+                pass
+        bubble = getattr(self.ppong_win, "speech_bubble", None)
+        if bubble is not None and hasattr(bubble, "show_message"):
+            try:
+                bubble.show_message(cue_text, duration_ms=3000)
+            except Exception:
+                pass
+        if self.fun_bridge is not None:
+            try:
+                self.fun_bridge.trigger_squash(0.35, 220)
+            except Exception:
+                pass
+
     def _init_gacha_reward_bridge(self, shared_state: Any) -> None:
         """Binds CoreLoopRewardBridge (gacha.economy) and live WalletBridge sync hooks without bloating main.py."""
         sync_topics = (
@@ -217,7 +406,11 @@ class MultiPetCoordinator(QObject):
             "gacha.pity_reached",
             "gacha.currency_changed",
             "gacha.recycle_completed",
+            "gacha.duplicate_recycled",
             "gacha.exchange_completed",
+            "gacha.item_exchanged",
+            "gacha.fusion_completed",
+            "gacha.awakened",
             "expedition.completed",
             "cairn.daily_settled",
             "micro_event.resolved",
@@ -392,6 +585,8 @@ class MultiPetCoordinator(QObject):
             self.micro_event_director.dialog.hide()
             self._expedition_popup.hide()
             self._diorama_popup.hide()
+            if getattr(self, "compact_fun_hud", None) is not None:
+                self.compact_fun_hud.hide()
             for w in (self.ppong_win, self.tree_win):
                 if hasattr(w, "radial_menu"):
                     w.radial_menu.close_all()
@@ -686,6 +881,29 @@ class MultiPetCoordinator(QObject):
                     except Exception:
                         pass
                     break
+        for unsub in getattr(self, "_v25_unsubs", []):
+            try:
+                unsub()
+            except Exception:
+                pass
+        if hasattr(self, "_v25_unsubs"):
+            self._v25_unsubs.clear()
+        if getattr(self, "_typing_tracker_v25", None) is not None and hasattr(self._typing_tracker_v25, "attach_event_bus"):
+            try:
+                self._typing_tracker_v25.attach_event_bus(None)
+            except Exception:
+                pass
+        if getattr(self, "fun_loop", None) is not None and hasattr(self.fun_loop, "detach"):
+            try:
+                self.fun_loop.detach()
+            except Exception:
+                pass
+        if getattr(self, "compact_fun_hud", None) is not None:
+            try:
+                self.compact_fun_hud.detach_event_bus()
+                self.compact_fun_hud.close()
+            except Exception:
+                pass
 
     def _on_master_frame_tick(self) -> None:
         self.ppong_win._on_roam_tick()

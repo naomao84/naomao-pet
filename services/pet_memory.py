@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 import time
@@ -11,6 +12,7 @@ from typing import Any
 
 MEMORY_FILE_NAME = "pet_memory.json"
 MAX_RARE_MEMORIES = 8
+MAX_DAILY_DIARIES = 14
 
 _DRINK_FOOD_KEYWORDS = (
     "아메리카노",
@@ -65,6 +67,7 @@ class PetMemoryStore:
         self.rare_memories: list[dict[str, Any]] = []
         self.unlocked_tones: list[str] = []
         self.active_tone: str = ""
+        self.daily_diaries: list[dict[str, Any]] = []
         self.load()
 
     def observe_user_message(self, text: str) -> list[str]:
@@ -78,34 +81,39 @@ class PetMemoryStore:
         self.last_chat_date = today
         self.bond_points += 2
 
+        neg_markers = ("안 ", "안좋", "싫어", "별로", "못 먹", "못먹", "말고", "부르지 마", "하지 마")
+        has_neg = any(neg in clean for neg in neg_markers)
+
         # 1. Nickname extraction ("내 이름은 민수야", "나를 대장이라고 불러줘")
-        m_name = re.search(
-            r"(?:내\s*이름은|제\s*이름은|나를|저를)\s*([가-힣A-Za-z0-9]{1,10}?)(?:이라고|라고|야|이야|입니다|로\s*불러)",
-            clean,
-        )
-        if m_name:
-            cand = m_name.group(1).strip()
-            if cand and cand != self.nickname:
-                self.nickname = cand
-                learned.append(f"호칭 기억: {cand}")
-                self._append_note("nickname", f"사용자 호칭은 '{cand}'")
+        if not has_neg:
+            m_name = re.search(
+                r"(?:내\s*이름은|제\s*이름은|나를|저를)\s*([가-힣A-Za-z0-9]{1,10}?)(?:이라고|라고|야|이야|입니다|로\s*불러)",
+                clean,
+            )
+            if m_name:
+                cand = m_name.group(1).strip()
+                if cand and cand != self.nickname:
+                    self.nickname = cand
+                    learned.append(f"호칭 기억: {cand}")
+                    self._append_note("nickname", f"사용자 호칭은 '{cand}'")
 
         # 2. Favorite drink/food extraction
-        for kw in _DRINK_FOOD_KEYWORDS:
-            if kw in clean and any(w in clean for w in ("좋아", "최애", "마시", "먹고", "땡기", "즐겨")):
-                if self.favorite_item != kw:
-                    self.favorite_item = kw
-                    learned.append(f"취향 기억: {kw}")
-                    self._append_note("favorite", f"좋아하는 음료/간식: {kw}")
-                break
-        else:
-            m_like = re.search(r"나는\s+([가-힣A-Za-z]{2,10})(?:을|를|이|가)?\s*좋아", clean)
-            if m_like:
-                fav = m_like.group(1).strip()
-                if fav and fav != self.favorite_item:
-                    self.favorite_item = fav
-                    learned.append(f"취향 기억: {fav}")
-                    self._append_note("favorite", f"좋아하는 것: {fav}")
+        if not has_neg:
+            for kw in _DRINK_FOOD_KEYWORDS:
+                if kw in clean and any(w in clean for w in ("좋아", "최애", "마시", "먹고", "땡기", "즐겨")):
+                    if self.favorite_item != kw:
+                        self.favorite_item = kw
+                        learned.append(f"취향 기억: {kw}")
+                        self._append_note("favorite", f"좋아하는 음료/간식: {kw}")
+                    break
+            else:
+                m_like = re.search(r"나는\s+([가-힣A-Za-z]{2,10})(?:을|를|이|가)?\s*좋아", clean)
+                if m_like:
+                    fav = m_like.group(1).strip()
+                    if fav and fav != self.favorite_item:
+                        self.favorite_item = fav
+                        learned.append(f"취향 기억: {fav}")
+                        self._append_note("favorite", f"좋아하는 것: {fav}")
 
         # 3. Work/schedule topic extraction
         for wkw in _WORK_TOPIC_KEYWORDS:
@@ -205,6 +213,28 @@ class PetMemoryStore:
             self.active_tone = tid
             self.save()
 
+    def record_daily_diary(self, card: dict[str, Any]) -> dict[str, Any]:
+        """Persists a 3-line daily work diary card in pet_memory.json (capped at 14)."""
+        date_s = str(card.get("date") or time.strftime("%Y-%m-%d"))
+        hour_i = int(card.get("diary_hour", 18) or 18)
+        raw_lines = [str(ln).strip()[:120] for ln in (card.get("lines") or []) if str(ln).strip()][:3]
+        entry: dict[str, Any] = {
+            "date": date_s,
+            "diary_hour": hour_i,
+            "lines": raw_lines,
+            "summary_line": str(card.get("summary_line") or (raw_lines[0] if raw_lines else ""))[:120],
+            "source": str(card.get("source") or "offline_template"),
+        }
+        self.daily_diaries = [
+            d for d in self.daily_diaries
+            if not (d.get("date") == date_s and int(d.get("diary_hour", -1)) == hour_i)
+        ]
+        self.daily_diaries.append(entry)
+        if len(self.daily_diaries) > MAX_DAILY_DIARIES:
+            self.daily_diaries = self.daily_diaries[-MAX_DAILY_DIARIES:]
+        self.save()
+        return entry
+
     def build_prompt_context(self) -> str:
         """Returns a compact memory block to append to LLM system prompts."""
         lines: list[str] = []
@@ -251,8 +281,11 @@ class PetMemoryStore:
                 "rare_memories": self.rare_memories[-MAX_RARE_MEMORIES:],
                 "unlocked_tones": list(self.unlocked_tones),
                 "active_tone": self.active_tone,
+                "daily_diaries": self.daily_diaries[-MAX_DAILY_DIARIES:],
             }
-            self.path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+            tmp_path = self.path.with_suffix(".json.tmp")
+            tmp_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp_path, self.path)
         except Exception as e:
             sys.stderr.write(f"[PetMemoryStore] Save error: {e}\n")
 
@@ -294,5 +327,18 @@ class PetMemoryStore:
             if isinstance(raw_tones, list):
                 self.unlocked_tones = [str(t).strip() for t in raw_tones if str(t).strip()]
             self.active_tone = str(data.get("active_tone", "") or "").strip()
+            raw_diaries = data.get("daily_diaries", [])
+            if isinstance(raw_diaries, list):
+                self.daily_diaries = [
+                    {
+                        "date": str(d.get("date", "")),
+                        "diary_hour": int(d.get("diary_hour", 18) or 18),
+                        "lines": [str(ln)[:120] for ln in (d.get("lines") or [])][:3],
+                        "summary_line": str(d.get("summary_line", ""))[:120],
+                        "source": str(d.get("source", "offline_template")),
+                    }
+                    for d in raw_diaries[-MAX_DAILY_DIARIES:]
+                    if isinstance(d, dict) and d.get("date")
+                ]
         except Exception as e:
             sys.stderr.write(f"[PetMemoryStore] Load error: {e}\n")

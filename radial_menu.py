@@ -157,7 +157,7 @@ def _draw_button_icon(painter: QPainter, key: str, cx: float, cy: float, color: 
         painter.drawEllipse(QPointF(cx - 2.4, cy - 1.8), 1.25, 1.25)
         painter.drawEllipse(QPointF(cx + 2.4, cy - 1.8), 1.25, 1.25)
 
-    elif key == "zen":
+    elif key in ("zen", "focus"):
         # Calm lotus / meditation silhouette (REF 01)
         painter.drawEllipse(QPointF(cx, cy - 5.6), 2.4, 2.4)
         body = QPainterPath()
@@ -167,8 +167,8 @@ def _draw_button_icon(painter: QPainter, key: str, cx: float, cy: float, color: 
         body.closeSubpath()
         painter.drawPath(body)
 
-    elif key == "world":
-        # Compass icon for peaceful sanctuary & exploration
+    elif key in ("world", "codex"):
+        # Compass icon for codex & synergy sanctuary
         painter.drawEllipse(QPointF(cx, cy), 8.2, 8.2)
         needle = QPainterPath()
         needle.moveTo(cx, cy - 5.4)
@@ -330,6 +330,7 @@ class RadialSubPanel(QWidget):
         self._active_key: str = ""
         self._play_tab_idx: int = 0
         self._social_tab_idx: int = 0
+        self._show_advanced_tools: bool = False
         self._content_layout: Optional[QVBoxLayout] = None
 
         self._apply_window_flags(getattr(self._pet, "_always_on_top", True))
@@ -509,19 +510,21 @@ class RadialSubPanel(QWidget):
         key = self._active_key
         pet = self._pet
 
-        if key == "world":
-            self._title_lbl.setText("탐험 · 디오라마")
+        if key in ("diorama", "world"):
+            self._title_lbl.setText("디오라마 꾸미기")
             self.setFixedWidth(284)
             self._body_layout.addWidget(
-                self._make_btn("🧭 30초 탐험 파견", pet.open_expedition_popup, featured=True, font_px=13)
+                self._make_btn("🛋️ 3D 디오라마 공방", pet.open_diorama_popup, featured=True, font_px=13)
             )
             grid = QGridLayout()
             grid.setSpacing(6)
             quick_items: list[tuple[str, str, Callable[[], None]]] = [
-                ("🛋️ 3D 디오라마", "8종 상호작용 3D 가구를 해금·배치해요 (Ctrl+Shift+D)", pet.open_diorama_popup),
-                ("✨ 돌발 이벤트", "10초 선택형 오피스·판타지 이벤트를 바로 열어요 (Ctrl+Shift+E)", pet.trigger_micro_event_now),
+                ("🌿 힐링 쉼터 · 옷장", "모자·소품 꾸미기와 뽑기 쉼터를 열어요.", pet.toggle_rpg_hub),
+                ("🧭 30초 탐험 파견", "30초 탐험을 보내 재화를 모아요.", pet.open_expedition_popup),
+                ("✨ 돌발 이벤트", "10초 선택형 오피스·판타지 이벤트를 바로 열어요.", pet.trigger_micro_event_now),
                 ("⛏️ 보물찾기", "바탕화면 바닥을 살살 파서 보물을 찾아요.", pet.start_idle_dig),
                 ("🪟 창문 휴식", "열린 창 상단 테두리에 올라가 얌전히 쉬어요.", lambda: pet.start_window_perch(manual=True)),
+                ("💬 대화하기", "펫과 대화 창을 열어요.", pet.on_pet_activated),
             ]
             for idx, (lbl, tip, fn) in enumerate(quick_items):
                 r, c = divmod(idx, 2)
@@ -782,15 +785,15 @@ class RadialSubPanel(QWidget):
                 m_row.addWidget(b)
             self._body_layout.addLayout(m_row)
 
-        elif key == "assistant":
-            self._title_lbl.setText("업무 비서")
+        elif key in ("focus", "assistant"):
+            self._title_lbl.setText("집중 세션")
             self.setFixedWidth(266)
             grid = QGridLayout()
             grid.setSpacing(7)
             grid.addWidget(self._make_btn("메일함", pet.toggle_outlook_hud), 0, 0)
             grid.addWidget(self._make_btn("새 메일 확인", pet.check_mail_now), 0, 1)
             grid.addWidget(self._make_btn("알람", pet.open_alarm_manager), 1, 0)
-            grid.addWidget(self._make_btn("PC 정리", lambda: pet.run_pc_cleanup(show_bubble=True)), 1, 1)
+            grid.addWidget(self._make_btn("대화하기", getattr(pet, "on_pet_activated", lambda: None)), 1, 1)
             self._body_layout.addLayout(grid)
 
             work_safe = bool(getattr(pet.rpg_state, "work_safe_mode", False))
@@ -956,7 +959,6 @@ class RadialSubPanel(QWidget):
                 ("풀밭·발자국", bool(getattr(pet, "_meadow_trail_enabled", True)), pet.set_meadow_trail_enabled),
                 ("작업표시줄 중력", bool(getattr(pet, "_taskbar_gravity_enabled", True)), pet._set_taskbar_gravity_enabled),
                 ("간헐 시선", bool(getattr(pet, "_intermittent_gaze_enabled", True)), pet.set_intermittent_gaze_enabled),
-                ("PC 자동정리", bool(getattr(pet._prefs, "enable_pc_clean", True)), lambda chk: pet.toggle_action_feature("enable_pc_clean", chk)),
                 ("윈도우 자동 시작", bool(getattr(pet._prefs, "auto_start_windows", True)), pet.set_auto_start_windows),
             ]
             for idx, (lbl, is_on, setter) in enumerate(env_toggles):
@@ -997,14 +999,61 @@ class RadialSubPanel(QWidget):
                 feat_grid.addWidget(b, r, c)
             self._body_layout.addLayout(feat_grid)
 
-            # 5. Tools row
-            self._body_layout.addWidget(self._section_label("도구 · 앱 제어"))
-            tool_row = QHBoxLayout()
-            tool_row.setSpacing(6)
-            tool_row.addWidget(self._make_btn("AI 설정", pet._open_llm_settings, close_after=True, font_px=12, pad="6px 6px"))
-            tool_row.addWidget(self._make_btn("위치 복귀", pet._place_on_taskbar, close_after=True, font_px=12, pad="6px 6px"))
-            tool_row.addWidget(self._make_btn("3D 새로고침", pet.web_view.reload, close_after=True, font_px=12, pad="6px 6px"))
-            self._body_layout.addLayout(tool_row)
+            # 5. REQ-06.2: Advanced Tools (PC Cleanup & Debug tools isolated strictly under 설정 > 고급 도구)
+            adv_arrow = "▾" if self._show_advanced_tools else "▸"
+
+            def _toggle_adv() -> None:
+                self._show_advanced_tools = not self._show_advanced_tools
+                self._rebuild_contents()
+                self.adjustSize()
+
+            self._body_layout.addWidget(
+                self._make_btn(
+                    f"🔧 고급 도구 {adv_arrow}",
+                    _toggle_adv,
+                    active=self._show_advanced_tools,
+                    close_after=False,
+                    font_px=12,
+                    pad="6px 8px",
+                )
+            )
+            if self._show_advanced_tools:
+                adv_grid = QGridLayout()
+                adv_grid.setSpacing(6)
+                adv_grid.addWidget(
+                    self._make_btn("🧹 PC 정리", lambda: pet.run_pc_cleanup(show_bubble=True), close_after=True, font_px=12, pad="6px 6px"),
+                    0,
+                    0,
+                )
+                auto_clean_on = bool(getattr(pet._prefs, "enable_pc_clean", True))
+
+                def _toggle_auto_clean(cur=auto_clean_on) -> None:
+                    pet.toggle_action_feature("enable_pc_clean", not cur)
+                    self._rebuild_contents()
+
+                adv_grid.addWidget(
+                    self._make_btn("PC 자동정리", _toggle_auto_clean, active=auto_clean_on, close_after=False, font_px=12, pad="6px 6px"),
+                    0,
+                    1,
+                )
+                adv_grid.addWidget(
+                    self._make_btn("AI 설정", pet._open_llm_settings, close_after=True, font_px=12, pad="6px 6px"),
+                    1,
+                    0,
+                )
+                adv_grid.addWidget(
+                    self._make_btn("위치 복귀", pet._place_on_taskbar, close_after=True, font_px=12, pad="6px 6px"),
+                    1,
+                    1,
+                )
+                adv_grid.addWidget(
+                    self._make_btn("3D 새로고침", pet.web_view.reload, close_after=True, font_px=12, pad="6px 6px"),
+                    2,
+                    0,
+                    1,
+                    2,
+                )
+                self._body_layout.addLayout(adv_grid)
 
             app_row = QHBoxLayout()
             app_row.setSpacing(6)
@@ -1058,41 +1107,36 @@ class RadialFloatingMenu(QWidget):
     RING_CX = 184.0
     RING_CY = 184.0
     ORBIT_R = 128.0
-    STD_R = 33.0
-    FEATURED_R = 39.0
+    STD_R = 38.0
+    FEATURED_R = 42.0
 
-    # 7 orbital nodes grouped into 3 semantic color-coded clusters (REF 01):
-    #   Left Mint-Gold (Growth): 쉼터, 탐험, 공방
-    #   Top Sky Blue (Interact): 대화, 청소
-    #   Right Slate-Violet (Focus Block): 유령, 집중
+    # REQ-06.1 & REQ-06.2: Strictly 4 top-level 1-depth core actions (no top-level cleaner/debug)
+    TOP_LEVEL_ACTIONS: tuple[str, ...] = (
+        "집중 세션",
+        "디오라마 꾸미기",
+        "도감·시너지",
+        "설정",
+    )
+
     BUTTON_SPECS: list[tuple[str, str, bool, bool]] = [
-        ("wardrobe", "쉼터", True, True),     # 0: Left-upper Mint + unclaimed reward 6px pulse dot
-        ("chat", "대화", True, False),        # 1: Top-left Sky Blue
-        ("cleaner", "청소", True, False),     # 2: Top-right Sky Blue
-        ("ghost", "유령", True, False),       # 3: Right-mid Violet
-        ("zen", "집중", True, False),         # 4: Right-lower Violet
-        ("diorama", "공방", True, False),     # 5: Left-lower Gold
-        ("world", "탐험", True, False),       # 6: Left-mid Gold
+        ("focus", "집중 세션", False, True),          # 0: Top-left Violet (Focus Session)
+        ("diorama", "디오라마 꾸미기", False, False),  # 1: Top-right Gold (Diorama / Decorate)
+        ("codex", "도감·시너지", True, False),        # 2: Bottom-left Mint (Codex & Synergy)
+        ("settings", "설정", False, False),           # 3: Bottom-right Sky (Settings + Advanced Tools)
     ]
 
     CLUSTER_ANGLES_DEG: tuple[float, ...] = (
-        -156.0,  # 0: wardrobe (쉼터 - left upper)
-        -114.0,  # 1: chat (대화 - top left)
-        -66.0,   # 2: cleaner (청소 - top right)
-        16.0,    # 3: ghost (유령 - right mid)
-        52.0,    # 4: zen (집중 - right lower)
-        126.0,   # 5: diorama (공방 - left lower)
-        160.0,   # 6: world (탐험 - left mid)
+        -135.0,  # 0: focus (집중 세션)
+        -45.0,   # 1: diorama (디오라마 꾸미기)
+        135.0,   # 2: codex (도감·시너지)
+        45.0,    # 3: settings (설정)
     )
 
     CLUSTER_COLORS: dict[str, str] = {
-        "wardrobe": CLUSTER_GROWTH_MINT,
-        "world": CLUSTER_GROWTH_GOLD,
+        "focus": CLUSTER_FOCUS_VIOLET,
         "diorama": CLUSTER_GROWTH_GOLD,
-        "chat": CLUSTER_INTERACT_SKY,
-        "cleaner": CLUSTER_INTERACT_SKY,
-        "ghost": CLUSTER_FOCUS_VIOLET,
-        "zen": CLUSTER_FOCUS_VIOLET,
+        "codex": CLUSTER_GROWTH_MINT,
+        "settings": CLUSTER_INTERACT_SKY,
     }
 
     def __init__(self, pet_window) -> None:
@@ -1391,7 +1435,13 @@ class RadialFloatingMenu(QWidget):
         key, _label, is_direct, _featured = self.BUTTON_SPECS[idx]
         if is_direct:
             self.close_all()
-            if key == "chat":
+            if key == "codex":
+                drawer = getattr(self._pet, "ambient_hub_drawer", None) or getattr(self._pet, "sanctuary_drawer", None)
+                if drawer is not None and hasattr(drawer, "open_near_pet"):
+                    drawer.open_near_pet(self._pet.frameGeometry(), tab_idx=2)
+                else:
+                    self._pet.toggle_rpg_hub()
+            elif key == "chat":
                 self._pet.on_pet_activated()
             elif key == "wardrobe":
                 self._pet.toggle_rpg_hub()
@@ -1399,8 +1449,6 @@ class RadialFloatingMenu(QWidget):
                 self._pet.open_expedition_popup()
             elif key == "diorama":
                 self._pet.open_diorama_popup()
-            elif key == "cleaner":
-                self._pet.run_pc_cleanup(show_bubble=True)
             elif key == "ghost":
                 self._pet.toggle_ghost_mode()
             elif key == "zen":
@@ -1562,7 +1610,7 @@ class RadialFloatingMenu(QWidget):
             painter.setPen(QColor(TEXT_PRIMARY))
             painter.drawText(r_box, Qt.AlignmentFlag.AlignCenter, txt)
 
-        # 3. Render 7 Clustered Orbital Nodes (REF 01)
+        # 3. Render 4 Core Orbital Nodes (REQ-06.1)
         has_reward_dot = self._has_unclaimed_reward()
         zen_on = bool(getattr(rpg, "zen_mode", False))
         for idx in range(len(self.BUTTON_SPECS)):
@@ -1570,7 +1618,7 @@ class RadialFloatingMenu(QWidget):
             center = self._button_center(idx, prog)
             r = self._button_radius(idx, prog)
             is_hovered = idx == self._hover_idx
-            is_active = (idx == self._active_sub_idx) or (key == "ghost" and ghost_on) or (key == "zen" and zen_on)
+            is_active = (idx == self._active_sub_idx) or (key == "focus" and (zen_on or ghost_on))
             if is_hovered:
                 r *= 1.06
 
@@ -1609,8 +1657,8 @@ class RadialFloatingMenu(QWidget):
                 label,
             )
 
-            # 6px pulsing unclaimed reward notification dot on 쉼터 (wardrobe) node (REF 01)
-            if key == "wardrobe" and has_reward_dot:
+            # 6px pulsing unclaimed reward notification dot on 도감·시너지 (codex) node
+            if key == "codex" and has_reward_dot:
                 pulse_scale = 1.0 + 0.18 * math.sin(self._pulse_phase)
                 dot_c = QPointF(center.x() + r * 0.68, center.y() - r * 0.68)
                 ring_c = QColor(PULSE_BADGE_RED)

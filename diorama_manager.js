@@ -93,8 +93,8 @@ export function createDioramaSubsystem(ctx) {
     return tex;
   }
 
-  const mat = (color, rough = 0.55, metal = 0.08, extra = {}) =>
-    new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, ...extra });
+  const mat = (color, rough = 0.62, metal = 0.06, extra = {}) =>
+    new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, envMapIntensity: 0.24, ...extra });
   const mesh = (geo, m, x = 0, y = 0, z = 0) => {
     const o = new THREE.Mesh(geo, m);
     o.position.set(x, y, z);
@@ -555,6 +555,8 @@ export function createDioramaSubsystem(ctx) {
     interactWithDiorama,
     stopDioramaInteraction,
     updateDiorama,
+    getDioramaGroup: () => dioramaGroup,
+    getCornerSlots: () => CORNER_SLOTS,
     isInteracting: () => Boolean(inter.active),
     getDioramaDiagnostics: () => ({
       placedItems: placedItems.slice(),

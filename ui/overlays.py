@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import ctypes
+import json
 import math
 import random
 import re
 import time
-from typing import Optional
+from pathlib import Path
+from typing import Any, Callable, Optional
 
 from PyQt6.QtCore import QEasingCurve, QPoint, QPointF, QPropertyAnimation, QRect, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import (
@@ -27,10 +29,13 @@ from PyQt6.QtGui import (
 from PyQt6.QtWidgets import (
     QDialog,
     QFormLayout,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QProgressBar,
     QPushButton,
+    QSlider,
     QVBoxLayout,
     QWidget,
 )
@@ -1227,3 +1232,303 @@ class DustBunnyWidget(QWidget):
         painter.setPen(QColor("#C85A32"))
         painter.drawText(pill, Qt.AlignmentFlag.AlignCenter, self._label_txt)
         painter.end()
+
+
+DEFAULT_MAX_PERSISTENT_OVERLAYS = 2
+ASMR_LAYERS: tuple[str, ...] = ("none", "rain_soft", "fireplace", "forest_wind", "cafe_hum")
+_ASMR_LAYER_LABELS: dict[str, str] = {
+    "none": "ASMR 끔",
+    "rain_soft": "🌧️ 빗소리",
+    "fireplace": "🔥 모닥불",
+    "forest_wind": "🌲 숲바람",
+    "cafe_hum": "☕ 카페",
+}
+
+
+def _load_v25_hud_defaults() -> dict[str, Any]:
+    defaults = {
+        "seeds_per_bonus_capsule": 180,
+        "daily_bonus_capsule_cap": 3,
+        "default_sfx_volume": 0.65,
+        "default_asmr_volume": 0.35,
+    }
+    try:
+        cfg_path = Path(getattr(_rt, "BASE_DIR", ".")) / "assets" / "data" / "fun_balance_v25.json"
+        if cfg_path.exists():
+            data = json.loads(cfg_path.read_text(encoding="utf-8"))
+            inp = data.get("input_loop", {}) if isinstance(data, dict) else {}
+            aud = data.get("audio", {}) if isinstance(data, dict) else {}
+            defaults["seeds_per_bonus_capsule"] = max(1, int(inp.get("seeds_per_bonus_capsule", 180)))
+            defaults["daily_bonus_capsule_cap"] = max(1, int(inp.get("daily_bonus_capsule_cap", 3)))
+            defaults["default_sfx_volume"] = max(0.0, min(1.0, float(aud.get("default_sfx_volume", 0.65))))
+            defaults["default_asmr_volume"] = max(0.0, min(1.0, float(aud.get("default_asmr_volume", 0.35))))
+    except Exception:
+        pass
+    return defaults
+
+
+class CompactFunHudOverlay(QWidget):
+    """3-second-glance compact HUD: single seed/bonus-capsule gauge + 1-click mute + SFX/ASMR mini sliders."""
+
+    MAX_PERSISTENT_OVERLAYS = DEFAULT_MAX_PERSISTENT_OVERLAYS
+
+    mute_changed = pyqtSignal(bool)
+    sfx_volume_changed = pyqtSignal(float)
+    asmr_changed = pyqtSignal(str, float, bool)
+
+    def __init__(
+        self,
+        pet_window: Optional[Any] = None,
+        *,
+        run_js: Optional[Callable[[str], None]] = None,
+        always_on_top: bool = True,
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(parent)
+        self._pet = pet_window
+        self._run_js_cb = run_js
+        self._defaults = _load_v25_hud_defaults()
+        self._seeds: int = 0
+        self._threshold: int = int(self._defaults["seeds_per_bonus_capsule"])
+        self._daily_count: int = 0
+        self._daily_cap: int = int(self._defaults["daily_bonus_capsule_cap"])
+        self._muted: bool = False
+        self._sfx_volume: float = float(self._defaults["default_sfx_volume"])
+        self._asmr_volume: float = float(self._defaults["default_asmr_volume"])
+        self._asmr_layer: str = "none"
+        self._bus_unsubs: list[Callable[[], None]] = []
+
+        self._apply_window_flags(always_on_top)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setFixedWidth(252)
+
+        card = QFrame(self)
+        card.setObjectName("CompactFunHudCard")
+        card.setStyleSheet(
+            "QFrame#CompactFunHudCard { background: rgba(15, 23, 42, 238); "
+            "border: 1.5px solid rgba(148, 163, 184, 85); border-radius: 14px; }"
+        )
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.addWidget(card)
+
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(10, 8, 10, 8)
+        lay.setSpacing(6)
+
+        # 1. Single unified progress gauge (work seeds / next bonus capsule)
+        self._seed_label = QLabel("", card)
+        self._seed_label.setStyleSheet("color: #F8FAFC; font-size: 11px; font-weight: 700; background: transparent;")
+        lay.addWidget(self._seed_label)
+
+        self._seed_bar = QProgressBar(card)
+        self._seed_bar.setTextVisible(False)
+        self._seed_bar.setFixedHeight(8)
+        self._seed_bar.setStyleSheet(
+            "QProgressBar { background: #1E293B; border: none; border-radius: 4px; }"
+            "QProgressBar::chunk { background: #34D399; border-radius: 4px; }"
+        )
+        lay.addWidget(self._seed_bar)
+
+        # 2. 1-click mute + ASMR layer chip + SFX/ASMR mini sliders
+        ctrl_row = QHBoxLayout()
+        ctrl_row.setContentsMargins(0, 0, 0, 0)
+        ctrl_row.setSpacing(6)
+
+        self.mute_btn = QPushButton("🔊", card)
+        self.mute_btn.setFixedSize(28, 24)
+        self.mute_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.mute_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.mute_btn.setToolTip("1-클릭 음소거 토글")
+        self.mute_btn.setStyleSheet(
+            "QPushButton { background: #283548; color: #F8FAFC; border: 1px solid rgba(255,255,255,0.14); "
+            "border-radius: 8px; font-size: 12px; }"
+            "QPushButton:hover { background: #334155; border-color: #38BDF8; }"
+        )
+        self.mute_btn.clicked.connect(self.toggle_mute)
+        ctrl_row.addWidget(self.mute_btn)
+
+        self.asmr_layer_btn = QPushButton(_ASMR_LAYER_LABELS[self._asmr_layer], card)
+        self.asmr_layer_btn.setFixedHeight(24)
+        self.asmr_layer_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.asmr_layer_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.asmr_layer_btn.setStyleSheet(
+            "QPushButton { background: #1E293B; color: #CBD5E1; border: 1px solid rgba(255,255,255,0.10); "
+            "border-radius: 8px; padding: 0 7px; font-size: 10.5px; font-weight: 700; }"
+            "QPushButton:hover { border-color: #38BDF8; color: #F8FAFC; }"
+        )
+        self.asmr_layer_btn.clicked.connect(self.cycle_asmr_layer)
+        ctrl_row.addWidget(self.asmr_layer_btn)
+
+        sfx_lbl = QLabel("SFX", card)
+        sfx_lbl.setStyleSheet("color: #94A3B8; font-size: 10px; font-weight: 700; background: transparent;")
+        ctrl_row.addWidget(sfx_lbl)
+
+        self.sfx_slider = QSlider(Qt.Orientation.Horizontal, card)
+        self.sfx_slider.setRange(0, 100)
+        self.sfx_slider.setValue(int(round(self._sfx_volume * 100)))
+        self.sfx_slider.setFixedWidth(44)
+        self.sfx_slider.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.sfx_slider.valueChanged.connect(self._on_sfx_slider_changed)
+        ctrl_row.addWidget(self.sfx_slider)
+
+        asmr_lbl = QLabel("BG", card)
+        asmr_lbl.setStyleSheet("color: #94A3B8; font-size: 10px; font-weight: 700; background: transparent;")
+        ctrl_row.addWidget(asmr_lbl)
+
+        self.asmr_slider = QSlider(Qt.Orientation.Horizontal, card)
+        self.asmr_slider.setRange(0, 100)
+        self.asmr_slider.setValue(int(round(self._asmr_volume * 100)))
+        self.asmr_slider.setFixedWidth(44)
+        self.asmr_slider.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.asmr_slider.valueChanged.connect(self._on_asmr_slider_changed)
+        ctrl_row.addWidget(self.asmr_slider)
+
+        lay.addLayout(ctrl_row)
+
+        self.update_seed_progress(0, self._threshold, 0, self._daily_cap)
+        self.adjustSize()
+        self.hide()
+
+    def _apply_window_flags(self, always_on_top: bool) -> None:
+        flags = (
+            Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.Tool
+            | Qt.WindowType.WindowDoesNotAcceptFocus
+        )
+        if always_on_top:
+            flags |= Qt.WindowType.WindowStaysOnTopHint
+        self.setWindowFlags(flags)
+
+    def sync_always_on_top(self, enabled: bool) -> None:
+        was_vis = self.isVisible()
+        self._apply_window_flags(enabled)
+        if was_vis:
+            self.show()
+
+    def _invoke_js_bridge(self, fn_name: str, *args: Any) -> str:
+        args_js = ", ".join(json.dumps(a, ensure_ascii=False) for a in args)
+        script = f"typeof window.{fn_name} === 'function' && window.{fn_name}({args_js});"
+        cb = self._run_js_cb
+        if callable(cb):
+            try:
+                cb(script)
+            except Exception:
+                pass
+            return script
+        if self._pet is not None:
+            run_js = getattr(self._pet, "_run_js", None)
+            if callable(run_js):
+                try:
+                    run_js(script)
+                    return script
+                except Exception:
+                    pass
+            wv = getattr(self._pet, "web_view", None)
+            if wv is not None and hasattr(wv, "page"):
+                try:
+                    wv.page().runJavaScript(script)
+                except Exception:
+                    pass
+        return script
+
+    def attach_event_bus(self, event_bus: Any) -> None:
+        self.detach_event_bus()
+        if event_bus is None or not hasattr(event_bus, "subscribe"):
+            return
+
+        def _on_seed(payload: dict[str, Any]) -> None:
+            total = int(payload.get("total_seeds", self._seeds) or 0)
+            self.update_seed_progress(total % max(1, self._threshold), self._threshold, self._daily_count, self._daily_cap)
+
+        def _on_capsule(payload: dict[str, Any]) -> None:
+            dc = int(payload.get("daily_count", self._daily_count) or 0)
+            cap = int(payload.get("daily_cap", self._daily_cap) or self._daily_cap)
+            self.update_seed_progress(0, self._threshold, dc, cap)
+
+        self._bus_unsubs.append(event_bus.subscribe("v25.work_seed_earned", _on_seed))
+        self._bus_unsubs.append(event_bus.subscribe("v25.bonus_capsule_ready", _on_capsule))
+
+    def detach_event_bus(self) -> None:
+        for unsub in self._bus_unsubs:
+            try:
+                unsub()
+            except Exception:
+                pass
+        self._bus_unsubs.clear()
+
+    def update_seed_progress(
+        self,
+        seeds: int,
+        threshold: Optional[int] = None,
+        daily_count: int = 0,
+        daily_cap: Optional[int] = None,
+    ) -> None:
+        if threshold is not None:
+            self._threshold = max(1, int(threshold))
+        if daily_cap is not None:
+            self._daily_cap = max(1, int(daily_cap))
+        self._seeds = max(0, int(seeds))
+        self._daily_count = max(0, int(daily_count))
+        self._seed_bar.setRange(0, self._threshold)
+        self._seed_bar.setValue(min(self._seeds, self._threshold))
+        self._seed_label.setText(
+            f"🌱 씨앗 {self._seeds}/{self._threshold} · 보너스 캡슐 {self._daily_count}/{self._daily_cap}"
+        )
+
+    def _push_audio_config(self) -> str:
+        return self._invoke_js_bridge(
+            "setAudioConfig",
+            {
+                "muted": self._muted,
+                "sfxVolume": round(self._sfx_volume, 3),
+                "asmrVolume": round(self._asmr_volume, 3),
+            },
+        )
+
+    def _push_asmr_state(self) -> str:
+        eff_vol = 0.0 if self._muted else round(self._asmr_volume, 3)
+        enabled = (not self._muted) and (self._asmr_layer != "none") and (eff_vol > 0.0)
+        self.asmr_changed.emit(self._asmr_layer, eff_vol, enabled)
+        return self._invoke_js_bridge("setAsmrLayer", self._asmr_layer, eff_vol, enabled)
+
+    def set_muted(self, muted: bool) -> None:
+        self._muted = bool(muted)
+        self.mute_btn.setText("🔇" if self._muted else "🔊")
+        self.mute_changed.emit(self._muted)
+        self._push_audio_config()
+        self._push_asmr_state()
+        if not self._muted and self._sfx_volume > 0.0:
+            self._invoke_js_bridge("playJuiceSfx", "pet_tap", round(self._sfx_volume, 3))
+
+    def toggle_mute(self) -> None:
+        self.set_muted(not self._muted)
+
+    def set_asmr_layer(self, layer_id: str) -> None:
+        if layer_id not in ASMR_LAYERS:
+            layer_id = "none"
+        self._asmr_layer = layer_id
+        self.asmr_layer_btn.setText(_ASMR_LAYER_LABELS[self._asmr_layer])
+        self._push_asmr_state()
+
+    def cycle_asmr_layer(self) -> None:
+        idx = ASMR_LAYERS.index(self._asmr_layer) if self._asmr_layer in ASMR_LAYERS else 0
+        self.set_asmr_layer(ASMR_LAYERS[(idx + 1) % len(ASMR_LAYERS)])
+
+    def _on_sfx_slider_changed(self, value: int) -> None:
+        self._sfx_volume = max(0.0, min(1.0, float(value) / 100.0))
+        self.sfx_volume_changed.emit(self._sfx_volume)
+        self._push_audio_config()
+        if not self._muted and self._sfx_volume > 0.0:
+            self._invoke_js_bridge("playJuiceSfx", "pet_tap", round(self._sfx_volume, 3))
+
+    def _on_asmr_slider_changed(self, value: int) -> None:
+        self._asmr_volume = max(0.0, min(1.0, float(value) / 100.0))
+        self._push_audio_config()
+        self._push_asmr_state()
+
+    def closeEvent(self, event) -> None:
+        self.detach_event_bus()
+        super().closeEvent(event)

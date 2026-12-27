@@ -429,7 +429,14 @@ class _ShardSegmentsBar(QWidget):
 
 
 class AmbientSanctuaryDrawer(UnifiedPopupShell):
-    """Cozy Tactile Twilight 4-Tab Sanctuary Drawer preserving all v18-v22 invariants + Phase C gacha UX."""
+    """Cozy Tactile Twilight 4-Tab Sanctuary Drawer compressed to 4 core v25 actions (REQ-06.1/06.2)."""
+
+    TOP_LEVEL_TABS: tuple[str, ...] = (
+        "집중 세션",
+        "디오라마 꾸미기",
+        "도감·시너지",
+        "설정",
+    )
 
     # Preserved 10 drawer signals (+ 4 UnifiedPopupShell signals = 14)
     hat_selected = pyqtSignal(str)
@@ -573,10 +580,10 @@ class AmbientSanctuaryDrawer(UnifiedPopupShell):
         tab_bar.setContentsMargins(0, 0, 0, 0)
         tab_bar.setSpacing(8)
         tab_specs = [
-            ("🎁 뽑기·출석", "emerald"),
-            ("👑 옷장·꾸미기", "purple"),
-            ("📖 통합 도감", "sky"),
-            ("✨ 제작·상점", "violet"),
+            ("⏱️ 집중 세션", "violet"),
+            ("🛋️ 디오라마 꾸미기", "emerald"),
+            ("📖 도감·시너지", "sky"),
+            ("⚙️ 설정", "purple"),
         ]
         for idx, (label, tone) in enumerate(tab_specs):
             b = QPushButton(label, self._shell_card)
@@ -596,7 +603,7 @@ class AmbientSanctuaryDrawer(UnifiedPopupShell):
         self._stack.addWidget(self._build_tab_sanctuary())
         self._stack.addWidget(self._build_tab_wardrobe())
         self._stack.addWidget(self._build_tab_visitors())
-        self._stack.addWidget(self._build_tab_toys())
+        self._stack.addWidget(self._build_tab_settings())
         self.body_layout.addWidget(self._stack, 1)
 
         self._feedback_lbl = QLabel("버튼에 마우스를 올리면 상세 안내가 표시됩니다.", self._shell_card)
@@ -860,6 +867,13 @@ class AmbientSanctuaryDrawer(UnifiedPopupShell):
             self._world_btns[wk] = b
             wv_grid.addWidget(b, idx // 2, idx % 2)
         llay.addLayout(wv_grid)
+
+        self._btn_open_diorama = QPushButton("🛋️ 3D 디오라마 공방", left_card)
+        self._btn_open_diorama.setProperty("variant", "emerald")
+        self._btn_open_diorama.setMinimumHeight(42)
+        self._btn_open_diorama.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._btn_open_diorama.clicked.connect(self._on_open_diorama_clicked)
+        llay.addWidget(self._btn_open_diorama)
         root.addWidget(left_card)
 
         right_card = QFrame(box)
@@ -884,8 +898,16 @@ class AmbientSanctuaryDrawer(UnifiedPopupShell):
         self._sub_prop_btn.setMinimumHeight(42)
         self._sub_prop_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._sub_prop_btn.clicked.connect(lambda: self._switch_wardrobe_subtab(1))
+
+        self._sub_craft_btn = QPushButton("✨ 제작·상점", right_card)
+        self._sub_craft_btn.setProperty("variant", "secondary")
+        self._sub_craft_btn.setProperty("active", "false")
+        self._sub_craft_btn.setMinimumHeight(42)
+        self._sub_craft_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._sub_craft_btn.clicked.connect(lambda: self._switch_wardrobe_subtab(2))
         sub_bar.addWidget(self._sub_hat_btn, 1)
         sub_bar.addWidget(self._sub_prop_btn, 1)
+        sub_bar.addWidget(self._sub_craft_btn, 1)
         rlay.addLayout(sub_bar)
 
         self._wardrobe_sub_stack = QStackedWidget(right_card)
@@ -936,14 +958,19 @@ class AmbientSanctuaryDrawer(UnifiedPopupShell):
 
         self._wardrobe_sub_stack.addWidget(self._wrap_scroll(hat_page))
         self._wardrobe_sub_stack.addWidget(self._wrap_scroll(prop_page))
+        self._wardrobe_sub_stack.addWidget(self._build_tab_toys())
         rlay.addWidget(self._wardrobe_sub_stack, 1)
 
         root.addWidget(right_card, 1)
         return box
 
+    def _on_open_diorama_clicked(self) -> None:
+        if self._host_pet is not None and hasattr(self._host_pet, "open_diorama_popup"):
+            self._host_pet.open_diorama_popup()
+
     def _switch_wardrobe_subtab(self, idx: int) -> None:
         self._wardrobe_sub_stack.setCurrentIndex(idx)
-        for i, b in enumerate((self._sub_hat_btn, self._sub_prop_btn)):
+        for i, b in enumerate((self._sub_hat_btn, self._sub_prop_btn, self._sub_craft_btn)):
             b.setProperty("active", "true" if i == idx else "false")
             b.style().unpolish(b)
             b.style().polish(b)
@@ -1273,6 +1300,164 @@ class AmbientSanctuaryDrawer(UnifiedPopupShell):
         wlay.addWidget(self._wrap_scroll(content))
         return wrapper
 
+    # ------------------------------------------------------------------
+    # Tab 3: Settings & Isolated Advanced Tools (REQ-06.1 / REQ-06.2)
+    # ------------------------------------------------------------------
+    def _build_tab_settings(self) -> QWidget:
+        content = QWidget()
+        lay = QVBoxLayout(content)
+        lay.setContentsMargins(0, 0, 4, 0)
+        lay.setSpacing(10)
+
+        # Standard user settings
+        basic_card = QFrame(content)
+        basic_card.setProperty("surface", "card")
+        basic_card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        blay = QVBoxLayout(basic_card)
+        blay.setContentsMargins(12, 10, 12, 10)
+        blay.setSpacing(8)
+
+        bhdr = QLabel("⚙️ <b>기본 설정</b> (집중 방패 · 표시 동작)", basic_card)
+        bhdr.setStyleSheet("color: #F8FAFC; font-size: 12.5px; background: transparent;")
+        blay.addWidget(bhdr)
+
+        b_grid = QGridLayout()
+        b_grid.setSpacing(8)
+        self._btn_set_zen = QPushButton("🧘 집중(Zen) 모드 전환", basic_card)
+        self._btn_set_zen.setProperty("variant", "secondary")
+        self._btn_set_zen.setMinimumHeight(42)
+        self._btn_set_zen.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._btn_set_zen.clicked.connect(
+            lambda: self.zen_mode_toggled.emit(not bool(getattr(self._state, "zen_mode", False)))
+        )
+
+        self._btn_set_work_safe = QPushButton("🖱️ 클릭 관통 모드 전환", basic_card)
+        self._btn_set_work_safe.setProperty("variant", "secondary")
+        self._btn_set_work_safe.setMinimumHeight(42)
+        self._btn_set_work_safe.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._btn_set_work_safe.clicked.connect(
+            lambda: self.work_safe_toggled.emit(not bool(getattr(self._state, "work_safe_mode", False)))
+        )
+
+        self._btn_set_fs_hide = QPushButton("🖥️ 전체화면 자동 숨김", basic_card)
+        self._btn_set_fs_hide.setProperty("variant", "secondary")
+        self._btn_set_fs_hide.setMinimumHeight(42)
+        self._btn_set_fs_hide.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._btn_set_fs_hide.clicked.connect(
+            lambda: self.fullscreen_hide_toggled.emit(not bool(getattr(self._state, "auto_hide_fullscreen", True)))
+        )
+
+        self._btn_set_cursor_avoid = QPushButton("💨 커서 회피 전환", basic_card)
+        self._btn_set_cursor_avoid.setProperty("variant", "secondary")
+        self._btn_set_cursor_avoid.setMinimumHeight(42)
+        self._btn_set_cursor_avoid.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._btn_set_cursor_avoid.clicked.connect(
+            lambda: self.cursor_avoid_toggled.emit(not self._is_cursor_avoid_enabled())
+        )
+
+        b_grid.addWidget(self._btn_set_zen, 0, 0)
+        b_grid.addWidget(self._btn_set_work_safe, 0, 1)
+        b_grid.addWidget(self._btn_set_fs_hide, 1, 0)
+        b_grid.addWidget(self._btn_set_cursor_avoid, 1, 1)
+        blay.addLayout(b_grid)
+        lay.addWidget(basic_card)
+
+        # REQ-06.2: Collapsible Settings > Advanced Tools (PC 정리 & Debug tools strictly isolated here)
+        adv_card = QFrame(content)
+        adv_card.setProperty("surface", "card")
+        adv_card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        alay = QVBoxLayout(adv_card)
+        alay.setContentsMargins(12, 10, 12, 10)
+        alay.setSpacing(8)
+
+        self._btn_advanced_tools_toggle = QPushButton("🔧 고급 도구 (Advanced Tools) ▸", adv_card)
+        self._btn_advanced_tools_toggle.setProperty("variant", "secondary")
+        self._btn_advanced_tools_toggle.setMinimumHeight(42)
+        self._btn_advanced_tools_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._btn_advanced_tools_toggle.clicked.connect(self._toggle_advanced_tools_panel)
+        alay.addWidget(self._btn_advanced_tools_toggle)
+
+        self._advanced_tools_panel = QWidget(adv_card)
+        self._advanced_tools_panel.setObjectName("SettingsAdvancedToolsPanel")
+        ap_lay = QGridLayout(self._advanced_tools_panel)
+        ap_lay.setContentsMargins(0, 4, 0, 0)
+        ap_lay.setSpacing(8)
+
+        self._btn_advanced_pc_cleanup = QPushButton("🧹 PC 정리 (메모리·임시파일)", self._advanced_tools_panel)
+        self._btn_advanced_pc_cleanup.setProperty("variant", "secondary")
+        self._btn_advanced_pc_cleanup.setMinimumHeight(42)
+        self._btn_advanced_pc_cleanup.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._btn_advanced_pc_cleanup.setToolTip("설정 > 고급 도구 전용: 메모리 워킹셋 및 임시파일 최적화")
+        self._btn_advanced_pc_cleanup.clicked.connect(self._on_advanced_pc_cleanup_clicked)
+
+        self._btn_advanced_ai = QPushButton("🤖 AI 연결 설정", self._advanced_tools_panel)
+        self._btn_advanced_ai.setProperty("variant", "secondary")
+        self._btn_advanced_ai.setMinimumHeight(42)
+        self._btn_advanced_ai.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._btn_advanced_ai.clicked.connect(self._on_advanced_ai_settings_clicked)
+
+        self._btn_advanced_reload = QPushButton("🔄 3D 뷰 새로고침", self._advanced_tools_panel)
+        self._btn_advanced_reload.setProperty("variant", "secondary")
+        self._btn_advanced_reload.setMinimumHeight(42)
+        self._btn_advanced_reload.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._btn_advanced_reload.clicked.connect(self._on_advanced_reload_clicked)
+
+        self._btn_advanced_reset_pos = QPushButton("📍 작업표시줄 위치 복귀", self._advanced_tools_panel)
+        self._btn_advanced_reset_pos.setProperty("variant", "secondary")
+        self._btn_advanced_reset_pos.setMinimumHeight(42)
+        self._btn_advanced_reset_pos.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._btn_advanced_reset_pos.clicked.connect(self._on_advanced_reset_pos_clicked)
+
+        ap_lay.addWidget(self._btn_advanced_pc_cleanup, 0, 0)
+        ap_lay.addWidget(self._btn_advanced_ai, 0, 1)
+        ap_lay.addWidget(self._btn_advanced_reload, 1, 0)
+        ap_lay.addWidget(self._btn_advanced_reset_pos, 1, 1)
+        self._advanced_tools_panel.hide()
+        alay.addWidget(self._advanced_tools_panel)
+        lay.addWidget(adv_card)
+        lay.addStretch(1)
+
+        wrapper = QWidget()
+        wlay = QVBoxLayout(wrapper)
+        wlay.setContentsMargins(0, 0, 0, 0)
+        wlay.addWidget(self._wrap_scroll(content))
+        return wrapper
+
+    def _toggle_advanced_tools_panel(self) -> None:
+        vis = not self._advanced_tools_panel.isVisible()
+        self._advanced_tools_panel.setVisible(vis)
+        self._btn_advanced_tools_toggle.setText(
+            "🔧 고급 도구 (Advanced Tools) ▾" if vis else "🔧 고급 도구 (Advanced Tools) ▸"
+        )
+
+    def _on_advanced_pc_cleanup_clicked(self) -> None:
+        if self._host_pet is not None and hasattr(self._host_pet, "run_pc_cleanup"):
+            self._host_pet.run_pc_cleanup(show_bubble=True)
+            self.set_feedback("🧹 [설정 > 고급 도구] PC 정리를 실행했어요!")
+            return
+        try:
+            from system_cleaner import run_advanced_pc_cleanup
+
+            res = run_advanced_pc_cleanup()
+            self.set_feedback(f"🧹 [설정 > 고급 도구] PC 정리 완료 ({res.get('freed_mb', 0)}MB 확보)")
+        except Exception as exc:
+            self.set_feedback(f"⚠️ PC 정리 대기 중: {exc}")
+
+    def _on_advanced_ai_settings_clicked(self) -> None:
+        if self._host_pet is not None and hasattr(self._host_pet, "_open_llm_settings"):
+            self._host_pet._open_llm_settings()
+
+    def _on_advanced_reload_clicked(self) -> None:
+        wv = getattr(self._host_pet, "web_view", None) if self._host_pet is not None else None
+        if wv is not None and hasattr(wv, "reload"):
+            wv.reload()
+            self.set_feedback("🔄 [설정 > 고급 도구] 3D 뷰를 새로고침했어요.")
+
+    def _on_advanced_reset_pos_clicked(self) -> None:
+        if self._host_pet is not None and hasattr(self._host_pet, "_place_on_taskbar"):
+            self._host_pet._place_on_taskbar()
+            self.set_feedback("📍 [설정 > 고급 도구] 작업표시줄 위치로 복귀했어요.")
+
     def _select_shop_tier(self, tier: str) -> None:
         self._shop_tier_filter = tier
         for k, b in self._shop_tier_btns.items():
@@ -1458,7 +1643,7 @@ class AmbientSanctuaryDrawer(UnifiedPopupShell):
         self._codex_progress_lbl.setText(
             f"📖 통합 도감 <b>{unlocked_cnt}/{total_cnt} ({pct:.1f}%)</b> · 마일스톤 25/50/75/100%{syn_txt}"
         )
-        self._tab_btns[2].setText(f"📖 도감({unlocked_cnt}/{total_cnt})")
+        self._tab_btns[2].setText(f"📖 도감·시너지 ({unlocked_cnt}/{total_cnt})")
 
         # Filter chip live counts
         if by_cat:
@@ -1779,6 +1964,13 @@ class AmbientSanctuaryDrawer(UnifiedPopupShell):
             self._gacha_modal.stop_sequence()
         super().hideEvent(event)
 
+    def keyPressEvent(self, event) -> None:
+        if event.key() == Qt.Key.Key_Escape:
+            self.hide()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
     def open_near_pet(self, pet_geom: QRect, tab_idx: int = 0) -> None:
         self._switch_tab(max(0, min(3, tab_idx)))
         self.refresh_ui()
@@ -1792,3 +1984,9 @@ class AmbientSanctuaryDrawer(UnifiedPopupShell):
         self.move(x, y)
         self.show()
         self.raise_()
+
+    def show_beside_pet(self, pet_geom: QRect, tab_idx: int = 0) -> None:
+        self.open_near_pet(pet_geom, tab_idx=tab_idx)
+
+    def open_bag_tab(self, pet_geom: QRect) -> None:
+        self.open_near_pet(pet_geom, tab_idx=1)

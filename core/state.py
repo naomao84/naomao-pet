@@ -16,7 +16,7 @@ from core.runtime import CONFIG_FILE_PATH, DATA_DIR
 
 RAON_DEFAULT_URL = "https://raon-api.krafton.ai/v1/chat/completions"
 RAON_DEFAULT_MODEL = "raon-1-mini"
-RAON_DEFAULT_API_KEY = "gw_mLW93ZFm17GzXahChd0sYbDLErf9_lfrRKKG5n0LXu8"
+RAON_DEFAULT_API_KEY = os.environ.get("PPONG_LLM_API_KEY", "")
 _LEGACY_LLM_URLS = {"", "http://localhost:8080/v1/chat/completions"}
 
 AMBIENT_SAVE_FILE = "pet_ambient_save.json"
@@ -551,6 +551,30 @@ class AmbientCompanionState:
         self.farm_stage: int = 0
         self.farm_watered_at: float = 0.0
 
+        # v25 core loop, zero-demand rest gift, upgrades, rare visitors & 4-axis evolution
+        now_wall = time.time()
+        self.work_seeds: int = 0
+        self.functional_upgrades: dict[str, int] = {}
+        self.unlocked_rare_visitors: dict[str, dict[str, Any]] = {}
+        self.last_active_ts: float = now_wall
+        self.last_rest_gift_ts: float = 0.0
+        self.rest_gifts_claimed: int = 0
+        self.first_seen_ts: float = now_wall
+        self.evolution_axes: dict[str, float] = {
+            "focus": 0.0,
+            "night_owl": 0.0,
+            "social": 0.0,
+            "explorer": 0.0,
+        }
+        self.evolution_milestones: dict[str, Any] = {
+            "unlocked_days": [],
+            "axis_milestones": {},
+            "accessories": [],
+            "idle_habits": [],
+            "seasonal_tones": [],
+            "dominant_axis": "focus",
+        }
+
         today_str = time.strftime("%Y-%m-%d")
         self.typing_stats: dict[str, Any] = {
             "total_keystrokes": 0,
@@ -788,6 +812,38 @@ class AmbientCompanionState:
                 "owned": pk in self.unlocked_props,
             })
         return pool
+
+    def equip_hat(self, hat_key: str, event_bus: Optional[Any] = None) -> bool:
+        """Equips an unlocked hat (or 'none'), persists state, and notifies layout/equip listeners."""
+        key = str(hat_key or "none")
+        if key != "none" and key not in self.unlocked_hats:
+            return False
+        self.equipped_hat = key
+        self.save()
+        bus = event_bus if event_bus is not None else getattr(self, "_event_bus", None)
+        if bus is not None and hasattr(bus, "publish"):
+            bus.publish("diorama.equip_changed", {"hat": self.equipped_hat, "active_props": list(self.active_props)})
+        return True
+
+    def toggle_prop(self, prop_key: str, max_active: int = 4, event_bus: Optional[Any] = None) -> tuple[bool, bool]:
+        """Toggles a camp prop on/off in the garden (auto-evicts oldest beyond max_active)."""
+        key = str(prop_key or "")
+        if key not in self.unlocked_props:
+            return False, False
+        bus = event_bus if event_bus is not None else getattr(self, "_event_bus", None)
+        if key in self.active_props:
+            self.active_props.remove(key)
+            self.save()
+            if bus is not None and hasattr(bus, "publish"):
+                bus.publish("diorama.equip_changed", {"hat": self.equipped_hat, "active_props": list(self.active_props)})
+            return True, False
+        if len(self.active_props) >= max(1, int(max_active)):
+            self.active_props.pop(0)
+        self.active_props.append(key)
+        self.save()
+        if bus is not None and hasattr(bus, "publish"):
+            bus.publish("diorama.equip_changed", {"hat": self.equipped_hat, "active_props": list(self.active_props)})
+        return True, True
 
     def open_focus_capsule(self) -> tuple[bool, dict[str, Any]]:
         """Opens 1 Focus Capsule via the GachaEngine adapter while keeping v17-v23 callers intact."""
@@ -1101,6 +1157,192 @@ class AmbientCompanionState:
             "gold_gain": 8,
         }
 
+    # --- v25 Zero-Demand Rest Gift & 4-Axis Evolution (REQ-05.3 / REQ-05.4) ---
+
+    _EVOLUTION_AXES: tuple[str, ...] = ("focus", "night_owl", "social", "explorer")
+    _EVOLUTION_DEFAULT_THRESHOLDS: dict[str, tuple[float, float]] = {
+        "focus": (300.0, 1500.0),
+        "night_owl": (180.0, 900.0),
+        "social": (15.0, 75.0),
+        "explorer": (10.0, 50.0),
+    }
+    _EVOLUTION_REWARDS: dict[str, dict[int, dict[str, str]]] = {
+        "focus": {
+            7: {"accessory": "cozy_beret", "idle_habit": "desk_note_scribble", "seasonal_tone": "warm_amber"},
+            30: {"accessory": "wizard_hat", "idle_habit": "deep_focus_aura", "seasonal_tone": "golden_autumn"},
+        },
+        "night_owl": {
+            7: {"accessory": "star_antenna", "idle_habit": "stargaze_stretch", "seasonal_tone": "twilight_indigo"},
+            30: {"accessory": "aurora_halo", "idle_habit": "midnight_lantern_float", "seasonal_tone": "aurora_winter"},
+        },
+        "social": {
+            7: {"accessory": "flower_wreath", "idle_habit": "cheerful_wave", "seasonal_tone": "spring_blossom"},
+            30: {"accessory": "golden_crown", "idle_habit": "welcome_parade", "seasonal_tone": "festival_gold"},
+        },
+        "explorer": {
+            7: {"accessory": "camping_cap", "idle_habit": "compass_peek", "seasonal_tone": "forest_breeze"},
+            30: {"accessory": "astronaut_visor", "idle_habit": "horizon_leap", "seasonal_tone": "summer_solstice"},
+        },
+    }
+
+    def claim_absence_rest_gift(
+        self,
+        now_ts: Optional[float] = None,
+        min_hours: float = 24.0,
+        event_bus: Optional[Any] = None,
+    ) -> dict[str, Any]:
+        """Grants a one-time Rest Gift when returning after >= min_hours (zero punishment, idempotent)."""
+        now = float(time.time() if now_ts is None else now_ts)
+        last_ts = float(self.last_active_ts or 0.0)
+        elapsed_sec = max(0.0, now - last_ts) if last_ts > 0.0 else 0.0
+        elapsed_hours = elapsed_sec / 3600.0
+
+        already_claimed = self.last_rest_gift_ts >= last_ts and self.last_rest_gift_ts > 0.0
+        if last_ts <= 0.0 or elapsed_hours < float(min_hours) or already_claimed:
+            return {
+                "granted": False,
+                "elapsed_hours": round(elapsed_hours, 2),
+                "gold": 0,
+                "work_seeds": 0,
+                "star_shards": 0,
+                "rest_gifts_claimed": int(self.rest_gifts_claimed),
+            }
+
+        gold_gift = 60
+        seed_gift = 20
+        shard_gift = 1
+        self.gold += gold_gift
+        self.work_seeds = int(self.work_seeds) + seed_gift
+        self.star_shards = int(self.star_shards) + shard_gift
+        self.last_rest_gift_ts = now
+        self.last_active_ts = now
+        self.rest_gifts_claimed = int(self.rest_gifts_claimed) + 1
+        self.save()
+
+        if event_bus is not None and hasattr(event_bus, "publish"):
+            event_bus.publish(
+                "v25.work_seed_earned",
+                {
+                    "delta_seeds": seed_gift,
+                    "total_seeds": int(self.work_seeds),
+                    "source": "absence_gift",
+                    "drop_triggered": False,
+                    "ts": now,
+                },
+            )
+
+        return {
+            "granted": True,
+            "elapsed_hours": round(elapsed_hours, 2),
+            "gold": gold_gift,
+            "work_seeds": seed_gift,
+            "star_shards": shard_gift,
+            "rest_gifts_claimed": int(self.rest_gifts_claimed),
+        }
+
+    def record_evolution_activity(
+        self,
+        axis: str,
+        amount: float,
+        now_ts: Optional[float] = None,
+    ) -> dict[str, Any]:
+        """Accumulates progress on one of the 4 work-personality evolution axes."""
+        ax = str(axis or "").strip().lower()
+        if ax not in self._EVOLUTION_AXES:
+            raise ValueError(f"Unknown evolution axis: {axis}")
+        delta = max(0.0, float(amount))
+        self.evolution_axes[ax] = round(float(self.evolution_axes.get(ax, 0.0)) + delta, 4)
+        if now_ts is not None:
+            self.last_active_ts = max(float(self.last_active_ts or 0.0), float(now_ts))
+        return {
+            "axis": ax,
+            "value": self.evolution_axes[ax],
+            "axes": dict(self.evolution_axes),
+        }
+
+    def evaluate_evolution_milestones(
+        self,
+        now_ts: Optional[float] = None,
+        balance_config: Optional[dict[str, Any]] = None,
+    ) -> dict[str, Any]:
+        """Evaluates 7-day & 30-day milestones across the 4 axes, unlocking accessory, idle habit, and seasonal tone."""
+        now = float(time.time() if now_ts is None else now_ts)
+        if self.first_seen_ts <= 0.0:
+            self.first_seen_ts = now
+        elapsed_days = max(0.0, (now - float(self.first_seen_ts)) / 86400.0)
+
+        evo_cfg = (balance_config or {}).get("evolution", {}) if isinstance(balance_config, dict) else {}
+        axes_cfg = evo_cfg.get("axes", {}) if isinstance(evo_cfg, dict) else {}
+        milestone_days = [int(d) for d in (evo_cfg.get("milestone_days") or [7, 30])]
+
+        ms = self.evolution_milestones
+        ms.setdefault("unlocked_days", [])
+        ms.setdefault("axis_milestones", {})
+        ms.setdefault("accessories", [])
+        ms.setdefault("idle_habits", [])
+        ms.setdefault("seasonal_tones", [])
+
+        newly_unlocked: list[dict[str, Any]] = []
+        for ax in self._EVOLUTION_AXES:
+            val = float(self.evolution_axes.get(ax, 0.0))
+            def_7, def_30 = self._EVOLUTION_DEFAULT_THRESHOLDS[ax]
+            ax_cfg = axes_cfg.get(ax, {}) if isinstance(axes_cfg, dict) else {}
+            thresholds = {
+                7: float(ax_cfg.get("day_7_threshold", def_7)),
+                30: float(ax_cfg.get("day_30_threshold", def_30)),
+            }
+            unlocked_for_ax = list(ms["axis_milestones"].get(ax, []))
+            for day in milestone_days:
+                th = thresholds.get(day)
+                if th is None:
+                    continue
+                if elapsed_days >= float(day) and val >= th and day not in unlocked_for_ax:
+                    unlocked_for_ax.append(day)
+                    if day not in ms["unlocked_days"]:
+                        ms["unlocked_days"].append(day)
+                    rew = self._EVOLUTION_REWARDS[ax].get(day, {})
+                    acc = rew.get("accessory", "")
+                    habit = rew.get("idle_habit", "")
+                    tone = rew.get("seasonal_tone", "")
+                    if acc:
+                        self.unlock_hat(acc)
+                        if acc not in ms["accessories"]:
+                            ms["accessories"].append(acc)
+                    if habit and habit not in ms["idle_habits"]:
+                        ms["idle_habits"].append(habit)
+                    if tone and tone not in ms["seasonal_tones"]:
+                        ms["seasonal_tones"].append(tone)
+                    newly_unlocked.append({
+                        "axis": ax,
+                        "day": day,
+                        "accessory": acc,
+                        "idle_habit": habit,
+                        "seasonal_tone": tone,
+                    })
+            if unlocked_for_ax:
+                ms["axis_milestones"][ax] = sorted(set(unlocked_for_ax))
+
+        ms["unlocked_days"] = sorted(set(int(d) for d in ms["unlocked_days"]))
+        dominant = max(self._EVOLUTION_AXES, key=lambda a: float(self.evolution_axes.get(a, 0.0)))
+        ms["dominant_axis"] = dominant
+
+        if newly_unlocked:
+            self.save()
+
+        return {
+            "elapsed_days": round(elapsed_days, 2),
+            "dominant_axis": dominant,
+            "newly_unlocked": newly_unlocked,
+            "milestones": {
+                "unlocked_days": list(ms["unlocked_days"]),
+                "axis_milestones": {k: list(v) for k, v in ms["axis_milestones"].items()},
+                "accessories": list(ms["accessories"]),
+                "idle_habits": list(ms["idle_habits"]),
+                "seasonal_tones": list(ms["seasonal_tones"]),
+                "dominant_axis": dominant,
+            },
+        }
+
     def save(self) -> None:
         try:
             data = {
@@ -1135,7 +1377,7 @@ class AmbientCompanionState:
                 "unlocked_motions": list(self.unlocked_motions),
                 "unlocked_speech_packs": list(self.unlocked_speech_packs),
                 "active_speech_pack": self.active_speech_pack,
-                "active_synergies": list(self.active_synergies)[:2],
+                "active_synergies": list(self.active_synergies)[:3],
                 "rare_memories": list(self.rare_memories)[-8:],
                 "starter_pulls_used": self.starter_pulls_used,
                 "starter_archived": self.starter_archived,
@@ -1156,8 +1398,19 @@ class AmbientCompanionState:
                 "aquarium_fish": self.aquarium_fish,
                 "fish_codex": self.fish_codex,
                 "aquarium_feed_count": self.aquarium_feed_count,
+                "work_seeds": int(self.work_seeds),
+                "functional_upgrades": dict(self.functional_upgrades),
+                "unlocked_rare_visitors": dict(self.unlocked_rare_visitors),
+                "last_active_ts": round(float(self.last_active_ts), 3),
+                "last_rest_gift_ts": round(float(self.last_rest_gift_ts), 3),
+                "rest_gifts_claimed": int(self.rest_gifts_claimed),
+                "first_seen_ts": round(float(self.first_seen_ts), 3),
+                "evolution_axes": dict(self.evolution_axes),
+                "evolution_milestones": dict(self.evolution_milestones),
             }
-            self.save_path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+            tmp_path = self.save_path.with_suffix(".json.tmp")
+            tmp_path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp_path, self.save_path)
         except Exception as e:
             sys.stderr.write(f"[AmbientState] Save error: {e}\n")
 
@@ -1279,7 +1532,7 @@ class AmbientCompanionState:
                 self.unlocked_speech_packs = list(dict.fromkeys(str(k) for k in data["unlocked_speech_packs"] if str(k)))
             self.active_speech_pack = str(data.get("active_speech_pack", "") or "")
             if isinstance(data.get("active_synergies"), list):
-                self.active_synergies = list(dict.fromkeys(str(k) for k in data["active_synergies"] if str(k)))[:2]
+                self.active_synergies = list(dict.fromkeys(str(k) for k in data["active_synergies"] if str(k)))[:3]
             if isinstance(data.get("rare_memories"), list):
                 self.rare_memories = [dict(m) for m in data["rare_memories"] if isinstance(m, dict)][-8:]
             self.starter_pulls_used = max(0, int(data.get("starter_pulls_used", 0)))
@@ -1315,6 +1568,38 @@ class AmbientCompanionState:
             if isinstance(data.get("fish_codex"), dict):
                 self.fish_codex = {str(k): max(1, int(v)) for k, v in data["fish_codex"].items() if k in FISH_CATALOG}
             self.aquarium_feed_count = max(0, int(data.get("aquarium_feed_count", 0)))
+            self.work_seeds = max(0, int(data.get("work_seeds", 0)))
+            if isinstance(data.get("functional_upgrades"), dict):
+                self.functional_upgrades = {
+                    str(k): max(0, int(v)) for k, v in data["functional_upgrades"].items()
+                }
+            if isinstance(data.get("unlocked_rare_visitors"), dict):
+                self.unlocked_rare_visitors = {
+                    str(k): dict(v) for k, v in data["unlocked_rare_visitors"].items() if isinstance(v, dict)
+                }
+            if "last_active_ts" in data:
+                self.last_active_ts = max(0.0, float(data.get("last_active_ts", self.last_active_ts)))
+            self.last_rest_gift_ts = max(0.0, float(data.get("last_rest_gift_ts", 0.0)))
+            self.rest_gifts_claimed = max(0, int(data.get("rest_gifts_claimed", 0)))
+            if "first_seen_ts" in data:
+                self.first_seen_ts = max(0.0, float(data.get("first_seen_ts", self.first_seen_ts)))
+            if isinstance(data.get("evolution_axes"), dict):
+                for ax in self._EVOLUTION_AXES:
+                    self.evolution_axes[ax] = max(0.0, float(data["evolution_axes"].get(ax, 0.0)))
+            if isinstance(data.get("evolution_milestones"), dict):
+                em = data["evolution_milestones"]
+                self.evolution_milestones = {
+                    "unlocked_days": sorted(set(int(x) for x in (em.get("unlocked_days") or []))),
+                    "axis_milestones": {
+                        str(k): sorted(set(int(d) for d in v))
+                        for k, v in (em.get("axis_milestones") or {}).items()
+                        if isinstance(v, list)
+                    },
+                    "accessories": list(dict.fromkeys(str(x) for x in (em.get("accessories") or []) if str(x))),
+                    "idle_habits": list(dict.fromkeys(str(x) for x in (em.get("idle_habits") or []) if str(x))),
+                    "seasonal_tones": list(dict.fromkeys(str(x) for x in (em.get("seasonal_tones") or []) if str(x))),
+                    "dominant_axis": str(em.get("dominant_axis") or "focus"),
+                }
             if isinstance(data.get("typing_stats"), dict):
                 ts = data["typing_stats"]
                 self.typing_stats["total_keystrokes"] = max(0, int(ts.get("total_keystrokes", 0)))

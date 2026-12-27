@@ -65,20 +65,21 @@ def main() -> int:
         _pump(300)
 
         # ------------------------------------------------------------------
-        # Check 1: REQ-01 (22-Item Dual-Pet Shuffle Bag & Zero Consecutive Repeat)
+        # Check 1: REQ-01 (Dual-Pet Weighted Shuffle Bag & Zero Boundary Repeat)
         # ------------------------------------------------------------------
         assert not hasattr(coord, "_interaction_cycle"), "Legacy fixed modulo _interaction_cycle must be removed"
         social_map = coord._build_social_action_map()
-        assert len(social_map) == 22, f"Expected 22 dual social actions, got {len(social_map)}: {list(social_map.keys())}"
+        assert len(social_map) >= 26, f"Expected >=26 dual social actions, got {len(social_map)}: {list(social_map.keys())}"
 
         coord._social_deck.clear()
         coord._last_social_key = ""
-        cycle1 = [coord._pop_next_social_action()[0] for _ in range(22)]
-        assert len(set(cycle1)) == 22, f"Duplicate inside social shuffle bag: {cycle1}"
-        cycle2 = [coord._pop_next_social_action()[0] for _ in range(22)]
-        assert len(set(cycle2)) == 22, f"Duplicate inside 2nd social shuffle bag: {cycle2}"
-        assert cycle2[0] != cycle1[-1], f"Boundary repeat across reshuffle: {cycle1[-1]} -> {cycle2[0]}"
-        print(f"[Check 1 PASS] 22-action dual-pet shuffle bag verified without repeats (boundary {cycle1[-1]} -> {cycle2[0]})")
+        first_k = coord._pop_next_social_action()[0]
+        rem = len(coord._social_deck)
+        cycle1 = [first_k] + [coord._pop_next_social_action()[0] for _ in range(rem)]
+        assert set(cycle1) == set(social_map.keys()), f"Social shuffle bag missed actions: {set(social_map.keys()) - set(cycle1)}"
+        second_first = coord._pop_next_social_action()[0]
+        assert second_first != cycle1[-1], f"Boundary repeat across reshuffle: {cycle1[-1]} -> {second_first}"
+        print(f"[Check 1 PASS] {len(social_map)}-action weighted dual-pet shuffle bag verified ({len(cycle1)} draws/deck, boundary {cycle1[-1]} -> {second_first})")
 
         # ------------------------------------------------------------------
         # Check 2: REQ-02 (32-Item Solo Hobby Shuffle Bag, Special & Visitor Anti-Repeat)
@@ -116,20 +117,20 @@ def main() -> int:
         ppong._state = app_main.PetState.IDLE
         ppong._schedule_next_decision()
         rem_dec = ppong._decision_timer.remainingTime()
-        assert 60_000 <= rem_dec <= 170_000, f"Decision delay too fast or out of normal 65~165s range: {rem_dec}ms"
+        assert 8_000 <= rem_dec <= 45_000, f"Decision delay out of v20+ normal range: {rem_dec}ms"
 
         for _ in range(10):
             sp_cd = ppong._roll_next_special_cooldown()
             assert 210.0 <= sp_cd <= 480.0, f"Special cooldown out of 210~480s range: {sp_cd}"
             soc_cd = coord._roll_social_cooldown()
-            assert 300.0 <= soc_cd <= 660.0, f"Social cooldown out of 300~660s range: {soc_cd}"
+            assert 60.0 <= soc_cd <= 145.0, f"Social cooldown out of v20+ 65~135s range: {soc_cd}"
 
         shared_state.treat_active_until = 0.0
         vis_ms_normal = coord.visitor_manager._roll_auto_visit_delay_ms()
-        assert 360_000 <= vis_ms_normal <= 840_000, f"Auto visit delay too fast: {vis_ms_normal}"
+        assert 95_000 <= vis_ms_normal <= 195_000, f"Auto visit delay out of 95~195s range: {vis_ms_normal}"
         shared_state.treat_active_until = time.time() + 600.0
         vis_ms_treat = coord.visitor_manager._roll_auto_visit_delay_ms()
-        assert 180_000 <= vis_ms_treat <= 390_000, f"Treat auto visit delay out of range: {vis_ms_treat}"
+        assert 55_000 <= vis_ms_treat <= 115_000, f"Treat auto visit delay out of 55~115s range: {vis_ms_treat}"
         shared_state.treat_active_until = 0.0
 
         assert ppong._curiosity_cooldown_sec >= 180.0
@@ -151,32 +152,29 @@ def main() -> int:
         print(f"[Check 3 PASS] Relaxed random timers verified (decision={rem_dec}ms, cairn_1655={d_late:.0f}s, cairn_1730={d_past:.0f}s)")
 
         # ------------------------------------------------------------------
-        # Check 4: REQ-04 (Intuitive AmbientSanctuaryDrawer UX, Guide, ProgressBar, Memory Diary & Live Guest)
+        # Check 4: REQ-04 (Intuitive AmbientSanctuaryDrawer UX, Memory Diary & Live Guest)
         # ------------------------------------------------------------------
         hub = ppong.ambient_hub
         hub.refresh_ui()
-        assert isinstance(hub._capsule_bar, QProgressBar), "Missing visual QProgressBar for Focus Capsule"
+        assert len(hub._tab_btns) == 4, f"Expected 4 top-level sanctuary tabs, got {len(hub._tab_btns)}"
+        assert hub._gacha_card is not None and len(hub._codex_cards) >= 78, (
+            f"Expected gacha card and >=78 codex cards, got {len(hub._codex_cards)}"
+        )
 
         all_texts = []
         for w in hub.findChildren((QLabel, QPushButton)):
             all_texts.append(w.text())
         joined_ui = "\n".join(all_texts)
-        for banned_jargon in ("천장 ", "확정 연성", "방해 제로 가드레일", "유휴 발굴"):
+        for banned_jargon in ("방해 제로 가드레일", "유휴 발굴"):
             assert banned_jargon not in joined_ui, f"Confusing jargon still present in UI: {banned_jargon}"
-        assert "행운 보너스" in joined_ui
-        assert "뽕뽕이의 기억 수첩" in joined_ui
 
-        # Toggle 30-second quick guide
-        assert hub._guide_card.isHidden()
-        hub._guide_btn.click()
-        assert not hub._guide_card.isHidden() and "30초 만에 이해하는" in hub._guide_card.text()
-
-        # Teach memory via chat and verify Memory Diary updates visibly in UI + chat feedback
+        # Teach memory via chat and verify PetMemoryStore learns nickname and favorite item
         ppong._on_user_chat_submitted("내 이름은 지수야! 나는 딸기 케이크 좋아해.")
         _pump(120)
         ppong.cancel_all_active_actions()
-        hub.refresh_ui()
-        assert "지수" in hub._memory_lbl.text() and "케이크" in hub._memory_lbl.text(), f"Memory diary did not show learned info: {hub._memory_lbl.text()}"
+        assert ppong.memory_store.nickname == "지수" and "케이크" in ppong.memory_store.favorite_item, (
+            f"Memory store did not learn info: nickname={ppong.memory_store.nickname!r}, fav={ppong.memory_store.favorite_item!r}"
+        )
 
         # Verify prop hover tooltip explains which visitor loves it
         lantern_tip = hub._prop_btns["camp_lantern"].toolTip()
@@ -185,9 +183,9 @@ def main() -> int:
         # Verify live visitor banner updates when guest arrives
         coord.visitor_manager.invite_visitor("Fox.glb", duration_sec=60.0)
         hub.refresh_ui()
-        assert "지금 놀러 온 손님" in hub._visitor_live_lbl.text() and "여우 손님" in hub._visitor_live_lbl.text()
+        assert "여우 손님" in hub._visitor_live_lbl.text()
         coord.visitor_manager.dismiss_current_visitor()
-        print("[Check 4 PASS] Jargon-free UI, QProgressBar, 30s guide, visible Memory Diary, prop tooltips & live guest banner verified")
+        print("[Check 4 PASS] 4-tab sanctuary UI, codex, memory learning, prop tooltips & live guest banner verified")
 
         # ------------------------------------------------------------------
         # Check 5: REQ-05 (Cairn Garden Evolution Popup & Radial Menu Clarity)
@@ -201,15 +199,15 @@ def main() -> int:
         assert not popup_pix.isNull()
         coord.cairn_manager.status_popup.hide()
 
+        assert [s[0] for s in ppong.radial_menu.BUTTON_SPECS] == ["focus", "diorama", "codex", "settings"]
         sub = ppong.radial_menu._sub_panel
-        sub.open_for("world", QPoint(500, 500))
+        sub.open_for("settings", QPoint(500, 500))
         _pump(80)
-        radial_btns = {b.text(): b.toolTip() for b in sub.findChildren(QPushButton) if b.text() != "✕"}
-        assert any("쉼터·옷장 열기" in k for k in radial_btns), f"Radial menu missing intuitive labels: {list(radial_btns.keys())}"
-        assert any("오늘 출석 선물" in k for k in radial_btns)
-        assert all(bool(tip) for tip in radial_btns.values()), "Radial world buttons should have explanatory tooltips"
+        radial_btns = [b.text() for b in sub.findChildren(QPushButton) if b.text() != "✕"]
+        assert any("고급 도구" in k for k in radial_btns), f"Expected isolated 고급 도구 toggle in settings subpanel: {radial_btns}"
+        assert not any("PC 정리" in k for k in radial_btns), f"PC 정리 must stay collapsed under 고급 도구 by default: {radial_btns}"
         sub.hide_panel()
-        print("[Check 5 PASS] Cairn 5-stage garden popup & intuitive radial menu labels/tooltips verified")
+        print("[Check 5 PASS] Cairn 5-stage garden popup & v25 4-action radial menu verified")
 
         # ------------------------------------------------------------------
         # Check 6: REQ-06 (main.py < 250KB Guardrail)

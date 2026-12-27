@@ -524,6 +524,68 @@ class GachaEngine:
         self.catalog: CatalogAdapter = catalog_adapter or DefaultCatalogAdapter()
         self.recycle: RecycleAdapter = recycle_adapter or DefaultRecycleAdapter()
         self._rng = rng
+        self._bonus_capsule_unsub: Optional[Any] = None
+        self.bonus_capsules_ready: int = 0
+
+    def attach_event_bus(self, event_bus: Any) -> "GachaEngine":
+        """Subscribes GachaEngine to `v25.bonus_capsule_ready` so earned work/expedition capsules are tracked."""
+        if self._bonus_capsule_unsub is not None:
+            try:
+                self._bonus_capsule_unsub()
+            except Exception:
+                pass
+            self._bonus_capsule_unsub = None
+        self.event_bus = event_bus
+        if self.event_bus is not None and hasattr(self.event_bus, "subscribe"):
+            self._bonus_capsule_unsub = self.event_bus.subscribe(
+                "v25.bonus_capsule_ready", self.on_bonus_capsule_ready
+            )
+        return self
+
+    def on_bonus_capsule_ready(self, payload: Optional[Mapping[str, Any]] = None) -> dict[str, Any]:
+        """Records an earned v25 bonus capsule; credits +1 standard ticket if not already credited by Economy."""
+        data = dict(payload or {})
+        self.bonus_capsules_ready += 1
+        # Only credit ticket here if CoreLoopRewardBridge isn't already tracking bonus_capsules_today
+        bucket = getattr(self.state, "daily_economy_state", None)
+        credited_by_bridge = isinstance(bucket, dict) and int(bucket.get("bonus_capsules_today", 0) or 0) >= int(
+            data.get("daily_count", 1) or 1
+        )
+        ticket_added = 0
+        if not credited_by_bridge:
+            tickets = getattr(self.state, "gacha_tickets", None)
+            if isinstance(tickets, dict):
+                tickets["standard"] = int(tickets.get("standard", 0) or 0) + 1
+                ticket_added = 1
+        return {
+            "bonus_capsules_ready": self.bonus_capsules_ready,
+            "ticket_added": ticket_added,
+            "capsule_tier": str(data.get("capsule_tier", "bonus_v25")),
+        }
+
+    def open_bonus_capsule(
+        self,
+        banner_id: str = "standard",
+        *,
+        rng: Optional[random.Random] = None,
+        auto_save: bool = True,
+    ) -> PullBatchResult:
+        """Opens one earned work/expedition bonus capsule using standard ticket (or free if ready)."""
+        use_free = False
+        tickets = getattr(self.state, "gacha_tickets", None)
+        avail_std = int(tickets.get("standard", 0) or 0) if isinstance(tickets, dict) else 0
+        if avail_std <= 0 and self.bonus_capsules_ready > 0:
+            use_free = True
+        if self.bonus_capsules_ready > 0:
+            self.bonus_capsules_ready -= 1
+        return self.pull(
+            banner_id,
+            count=1,
+            use_ticket=True,
+            spend_currency=not use_free,
+            rng=rng,
+            auto_save=auto_save,
+        )
 
     def get_cost(self, banner_id: str, count: int = 1) -> tuple[int, int, str]:
         """Returns (gold_cost, ticket_cost, ticket_type) for count in (1, 10)."""

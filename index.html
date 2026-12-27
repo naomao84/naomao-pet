@@ -6,6 +6,7 @@
   <title>Ppong-ppong-i 3D Viewport</title>
   <link rel="preload" href="./assets/fonts/Jua-Regular.ttf" as="font" type="font/ttf" crossorigin>
   <link rel="preload" href="./assets/fonts/PretendardVariable.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="/assets/js/juice_audio_v25.js"></script>
   <style>
     @font-face {
       font-family: 'Jua';
@@ -5921,6 +5922,13 @@
     function playAnimation(actionName, options = {}) {
       if (!mixer) return false;
       const targetName = normalizeActionName(actionName);
+      if (targetName !== 'Idle' && targetName !== 'Sit') {
+        lastActiveMotionMs = performance.now();
+      }
+      // Preempt solo/diorama bone overrides so mixer/spring transitions never clash
+      if (soloPlaySys && typeof soloPlaySys.isSoloPlayingActive === 'function' && soloPlaySys.isSoloPlayingActive()) {
+        if (typeof soloPlaySys.stopSoloAction === 'function') soloPlaySys.stopSoloAction();
+      }
       const nextAction = ensureAction(targetName);
       if (!nextAction) return false;
 
@@ -6000,7 +6008,7 @@
         }
       }
 
-      if (LOOPING_ACTIONS.has(targetName) && targetName !== 'Idle' && targetName !== 'Walk' && targetName !== 'Run') {
+      if (LOOPING_ACTIONS.has(targetName) && targetName !== 'Idle') {
         const revertMs = Number(options.durationMs) || 0;
         if (revertMs > 0) {
           actionRevertTimer = setTimeout(() => {
@@ -7102,10 +7110,11 @@
     function setCampProps(propList, explicitTheme, variantMap = null) {
       const cnt = campPropsSys.setCampProps(propList, explicitTheme, variantMap);
       activeCampProps = campPropsSys.getActiveProps();
+      if (window.__v25Juice) window.__v25Juice.unifyVinylMaterials(campPropsGroup);
       return cnt;
     }
 
-    // Surprise 14-GLB Visitor Stage (lazy-loaded & strictly disposed on exit)
+    // Procedural Cozy Companion Visitor Stage (REQ-03.1: zero generic sample GLB fetches)
     const visitorStageGroup = new THREE.Group();
     visitorStageGroup.name = 'VisitorStage';
     visitorStageGroup.visible = false;
@@ -7115,28 +7124,8 @@
     let visitorModelName = '';
     let visitorActive = false;
 
-    let sharedGltfLoader = null;
-    let sharedDracoLoader = null;
-    async function ensureGlbLoaders() {
-      if (sharedGltfLoader) return sharedGltfLoader;
-      if (!GLTFLoaderRef || !DRACOLoaderRef) {
-        const [{ GLTFLoader }, { DRACOLoader }] = await Promise.all([
-          import('three/addons/loaders/GLTFLoader.js'),
-          import('three/addons/loaders/DRACOLoader.js'),
-        ]);
-        GLTFLoaderRef = GLTFLoader;
-        DRACOLoaderRef = DRACOLoader;
-      }
-      sharedGltfLoader = new GLTFLoaderRef();
-      sharedDracoLoader = new DRACOLoaderRef();
-      sharedGltfLoader.setDRACOLoader(sharedDracoLoader);
-      return sharedGltfLoader;
-    }
-
-    let visitorRequestSeq = 0;
-
     function dismissVisitorGLB() {
-      visitorRequestSeq++;
+      if (window.__v25Juice) window.__v25Juice.clearGuestTimer();
       if (visitorMixer) {
         visitorMixer.stopAllAction();
         visitorMixer = null;
@@ -7155,59 +7144,10 @@
       return disposedResourceCount;
     }
 
-    async function spawnVisitorGLB(glbFile, opts = {}) {
-      dismissVisitorGLB();
-      const mySeq = visitorRequestSeq;
-      const fname = String(glbFile || '').trim();
-      if (!fname) return false;
-      try {
-        const loader = await ensureGlbLoaders();
-        if (mySeq !== visitorRequestSeq) return false;
-        const url = `./assets/models/${fname}`;
-        const gltf = await new Promise((resolve, reject) => {
-          loader.load(url, resolve, undefined, reject);
-        });
-        const model = gltf.scene || (gltf.scenes && gltf.scenes[0]);
-        if (!model) return false;
-        if (mySeq !== visitorRequestSeq) {
-          disposeSceneObject(model);
-          return false;
-        }
-        capModelTextures(model, 1024);
-
-        const box = new THREE.Box3().setFromObject(model);
-        const size = new THREE.Vector3();
-        box.getSize(size);
-        const scale = 0.92 / Math.max(0.05, size.y);
-        model.scale.setScalar(scale);
-        model.updateMatrixWorld(true);
-
-        const scaledBox = new THREE.Box3().setFromObject(model);
-        const center = new THREE.Vector3();
-        scaledBox.getCenter(center);
-        model.position.x -= center.x;
-        model.position.z -= center.z;
-        model.position.y -= scaledBox.min.y;
-
-        visitorStageGroup.position.set(0.65, 0, -0.18);
-        visitorStageGroup.rotation.y = -0.35;
-        visitorStageGroup.scale.setScalar(Math.max(0.18, userScaleFactor));
-        visitorStageGroup.add(model);
-        visitorStageGroup.visible = true;
-        visitorRoot = model;
-        visitorModelName = fname;
-        visitorActive = true;
-
-        if (gltf.animations && gltf.animations.length > 0) {
-          visitorMixer = new THREE.AnimationMixer(model);
-          const act = visitorMixer.clipAction(gltf.animations[0]);
-          act.play();
-        }
-        return true;
-      } catch (err) {
-        console.warn('[VisitorGLB] Failed to load visitor:', fname, err);
-        return false;
-      }
+    async function spawnVisitorGLB(visitorKey, opts = {}) {
+      const key = String(visitorKey || '').trim();
+      if (!key || !window.__v25Juice) return false;
+      return Boolean(window.__v25Juice.spawnCozyCompanion(Object.assign({ visitor_file: key }, opts || {})));
     }
 
     async function ensureSoloPlayLoaded() {
@@ -7381,6 +7321,24 @@
     window.getCampPropsDiagnostics = () => campPropsSys.getDiagnostics();
     window.spawnVisitorGLB = spawnVisitorGLB;
     window.dismissVisitorGLB = dismissVisitorGLB;
+    if (typeof window.__initJuiceAudioV25 === 'function') {
+      window.__initJuiceAudioV25({
+        THREE,
+        scene,
+        stageGroup,
+        characterPivot,
+        visitorStageGroup,
+        campPropsGroup,
+        lights: { hemiLight, keyLight, fillLight, backRimLight },
+        buildHatMesh,
+        disposeSceneObject,
+        dismissVisitorGLB,
+        getUserScaleFactor: () => userScaleFactor,
+        wakeRenderLoop: () => (typeof wakeRenderLoopIfSleeping === 'function' && wakeRenderLoopIfSleeping()),
+        setRenderSuspended: (f) => (typeof window.setRenderSuspended === 'function' && window.setRenderSuspended(f)),
+        setVisitorMeta: (root, name) => { visitorRoot = root; visitorModelName = name; visitorActive = true; },
+      });
+    }
     window.applyWorldviewTheme = (themeKey) => {
       const modeMap = { fantasy: 0.0, cyberpunk: 1.0, scifi: 2.0, cozy: 3.0 };
       if (meadowUniforms && meadowUniforms.uWorldviewMode) {
@@ -8503,6 +8461,9 @@
       ) {
         return 'active';
       }
+      if (performance.now() - lastActiveMotionMs > 60000 && !focusCalmMode) {
+        return 'deep-idle';
+      }
       return 'ambient';
     }
 
@@ -8529,10 +8490,15 @@
     function getTargetFrameIntervalMs() {
       const tier = getPowerTier();
       if (tier === 'suspended') return -1;
+      const v25Override = window.__v25Juice
+        ? window.__v25Juice.getOverrideFrameIntervalMs(tier, performance.now() - lastActiveMotionMs)
+        : null;
+      if (v25Override !== null && v25Override !== undefined) return v25Override;
       if (tier === 'active') {
         if (isGachaSpinOnlyActive()) return 1000 / 22; // 22 FPS capped gacha reveal cadence (< +5% CPU delta)
         return 0;
       }
+      if (tier === 'deep-idle') return 1000 / 4; // 4 FPS ultra-low power when completely still > 4s
       return 1000 / 15; // 15 FPS calm ambient cadence (within 15~20 FPS, low VSync wakeup)
     }
 
@@ -8600,6 +8566,7 @@
 
     window.setRenderSuspended = (suspended) => {
       renderSuspended = Boolean(suspended);
+      if (window.__v25Juice) window.__v25Juice.onRenderSuspended(renderSuspended);
       if (renderSuspended) {
         if (activeGachaSpin) disposeGachaRevealResources();
         if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
@@ -8744,6 +8711,7 @@
 
       // 5. Update alpha-cutout blinking, happy eyes, natural Idle/Speech mouth & blush
       updateFacialAndEyes(dt, microLife.time);
+      if (window.__v25Juice) window.__v25Juice.update(dt, microLife.time);
 
       // 6. Advance solo-play & interactive corner diorama subsystems BEFORE matrix sync & shadow
       if (soloPlaySys) {

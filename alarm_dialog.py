@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 import sys
 from urllib.parse import quote
-from typing import Optional
+from typing import Any, Optional
 from PyQt6.QtCore import QEventLoop, QObject, QPoint, QRect, Qt, QTimer, QUrl, pyqtSignal, pyqtSlot
 from PyQt6.QtGui import QColor, QFont, QGuiApplication, QKeyEvent, QPainter
 from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
@@ -34,6 +34,10 @@ class AlarmWebEnginePage(QWebEnginePage):
                 self._dialog.dismiss()
             elif "snooze" in action:
                 self._dialog.snooze()
+            elif "focus50" in action:
+                self._dialog.trigger_focus_preset(50)
+            elif "focus25" in action or "focus" in action:
+                self._dialog.trigger_focus_preset(25)
             return False
         return super().acceptNavigationRequest(url, nav_type, is_main_frame)
 
@@ -41,6 +45,7 @@ class AlarmWebEnginePage(QWebEnginePage):
 class Visual3DAlarmDialog(QDialog):
     snooze_clicked = pyqtSignal(str)  # label
     acknowledged = pyqtSignal(str, str)  # alarm_id, label
+    focus_preset_selected = pyqtSignal(int)  # preset_min (25 or 50)
 
     def __init__(
         self,
@@ -49,12 +54,14 @@ class Visual3DAlarmDialog(QDialog):
         time_str: str = "",
         parent: Optional[QWidget] = None,
         alarm_id: str = "",
+        alarm_manager: Optional[Any] = None,
     ) -> None:
         super().__init__(parent)
         self.alarm_id = str(alarm_id or "")
         self.label = label
         self.time_str = time_str
         self.asset_server_port = asset_server_port
+        self._alarm_manager = alarm_manager
         self._acknowledged_emitted = False
 
         self.setWindowFlags(
@@ -118,6 +125,48 @@ class Visual3DAlarmDialog(QDialog):
         """)
         self.close_btn.clicked.connect(self.dismiss)
         self.close_btn.raise_()
+
+        # Body-Doubling Focus Session quick preset buttons (25m / 50m)
+        preset_style = """
+            QPushButton {
+                background: rgba(15, 23, 42, 0.84);
+                color: #e2e8f0;
+                border: 1px solid rgba(56, 189, 248, 0.45);
+                border-radius: 13px;
+                font-family: 'Pretendard', 'Malgun Gothic', sans-serif;
+                font-size: 12px;
+                font-weight: 700;
+            }
+            QPushButton:hover {
+                background: rgba(37, 99, 235, 0.92);
+                color: #ffffff;
+                border-color: #7dd3fc;
+            }
+        """
+        self.btn_focus_25 = QPushButton("🎯 25분 집중", self)
+        self.btn_focus_25.setGeometry(148, self.height() - 42, 114, 28)
+        self.btn_focus_25.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_focus_25.setStyleSheet(preset_style)
+        self.btn_focus_25.clicked.connect(lambda: self.trigger_focus_preset(25))
+        self.btn_focus_25.raise_()
+
+        self.btn_focus_50 = QPushButton("🔥 50분 집중", self)
+        self.btn_focus_50.setGeometry(278, self.height() - 42, 114, 28)
+        self.btn_focus_50.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_focus_50.setStyleSheet(preset_style)
+        self.btn_focus_50.clicked.connect(lambda: self.trigger_focus_preset(50))
+        self.btn_focus_50.raise_()
+
+    def set_alarm_manager(self, alarm_manager: Any) -> None:
+        self._alarm_manager = alarm_manager
+
+    def trigger_focus_preset(self, preset_min: int = 25) -> int:
+        preset = 50 if int(preset_min) >= 50 else 25
+        self.focus_preset_selected.emit(preset)
+        if self._alarm_manager is not None and hasattr(self._alarm_manager, "start_focus_session"):
+            self._alarm_manager.start_focus_session(preset_min=preset)
+        self.dismiss()
+        return preset
 
     def _on_loaded(self, ok: bool) -> None:
         # Also run secondary JavaScript update in case page was cached

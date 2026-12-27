@@ -1083,6 +1083,56 @@ export function createCairn3DSubsystem(ctx) {
     return g;
   }
 
+  function buildAmberFossil(opts = {}) {
+    const g = new THREE.Group();
+    const rx = opts.rx || 0.34, ry = opts.ry || 0.24, rz = opts.rz || 0.28;
+    const mat = new THREE.MeshPhysicalMaterial({
+      color: 0xd97706, emissive: 0x78350f, emissiveIntensity: 0.22,
+      roughness: 0.14, metalness: 0.05, transmission: 0.42, thickness: 0.5, clearcoat: 0.9,
+      envMap: studioEnvMap, envMapIntensity: 1.5,
+    });
+    const body = new THREE.Mesh(new THREE.DodecahedronGeometry(1, 0), mat);
+    body.scale.set(rx, ry, rz);
+    body.castShadow = true; body.receiveShadow = true;
+    g.add(body);
+    const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), new THREE.MeshStandardMaterial({ color: 0x451a03, roughness: 0.5 }));
+    core.position.set(0.02, 0.02, 0);
+    g.add(core);
+    g.userData.height = ry * 1.9;
+    return g;
+  }
+
+  function buildAuroraFluorite(opts = {}) {
+    const g = new THREE.Group();
+    const rx = opts.rx || 0.33, ry = opts.ry || 0.30, rz = opts.rz || 0.28;
+    const mat = new THREE.MeshPhysicalMaterial({
+      color: 0x2dd4bf, emissive: 0x6d28d9, emissiveIntensity: 0.28,
+      roughness: 0.12, metalness: 0.1, transmission: 0.48, iridescence: 0.8, clearcoat: 1.0,
+      envMap: studioEnvMap, envMapIntensity: 1.7,
+    });
+    const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(1, 0), mat);
+    crystal.scale.set(rx, ry, rz);
+    crystal.castShadow = true; crystal.receiveShadow = true;
+    g.add(crystal);
+    g.userData.height = ry * 1.95;
+    return g;
+  }
+
+  function buildCelestialMeteorite(opts = {}) {
+    const g = new THREE.Group();
+    const rx = opts.rx || 0.36, ry = opts.ry || 0.27, rz = opts.rz || 0.32;
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0x312e81, emissive: 0xfbbf24, emissiveIntensity: 0.32,
+      roughness: 0.35, metalness: 0.72, envMap: studioEnvMap, envMapIntensity: 1.6,
+    });
+    const rock = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 0), mat);
+    rock.scale.set(rx, ry, rz);
+    rock.castShadow = true; rock.receiveShadow = true;
+    g.add(rock);
+    g.userData.height = ry * 1.9;
+    return g;
+  }
+
   function buildStoneMesh(stoneId, opts = {}) {
     ensureStudioEnvMap();
     if (stoneId === 'crystal_quartz') return buildCrystalQuartz(opts);
@@ -1090,6 +1140,9 @@ export function createCairn3DSubsystem(ctx) {
     if (stoneId === 'golden_pebble') return buildGoldenPebble(opts);
     if (stoneId === 'starlight_opal') return buildStarlightOpal(opts);
     if (stoneId === 'rose_riverstone') return buildRoseRiverstone(opts);
+    if (stoneId === 'amber_fossil') return buildAmberFossil(opts);
+    if (stoneId === 'aurora_fluorite') return buildAuroraFluorite(opts);
+    if (stoneId === 'celestial_meteorite') return buildCelestialMeteorite(opts);
     if (stoneId === 'base_cairn_stones') return buildBaseCairnSet();
     if (stoneId === 'base_terracotta' || stoneId === 'terracotta') return buildBaseRiverStone('terracotta', opts);
     if (stoneId === 'base_taupe' || stoneId === 'taupe') return buildBaseRiverStone('taupe', opts);

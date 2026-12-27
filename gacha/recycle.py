@@ -190,6 +190,54 @@ def get_duplication_tokens(state: Any) -> dict[str, int]:
     return toks
 
 
+def get_total_duplication_tokens(state: Any) -> int:
+    """Returns total duplicate recycle tokens across all rarity buckets."""
+    toks = get_duplication_tokens(state)
+    return sum(max(0, int(toks.get(r, 0) or 0)) for r in RARITIES)
+
+
+def spend_duplication_tokens(state: Any, amount: int) -> bool:
+    """Atomically spends duplicate tokens across rarity buckets (lowest rarity first)."""
+    need = max(0, int(amount))
+    if need == 0:
+        return True
+    toks = get_duplication_tokens(state)
+    if get_total_duplication_tokens(state) < need:
+        return False
+    rem = need
+    for r in RARITIES:
+        if rem <= 0:
+            break
+        have = max(0, int(toks.get(r, 0) or 0))
+        take = min(have, rem)
+        if take > 0:
+            toks[r] = have - take
+            rem -= take
+    return True
+
+
+def spend_upgrade_currency(
+    state: Any,
+    currency: str,
+    amount: int,
+    world_store: Any = None,
+) -> bool:
+    """Spends star_shards or duplication_tokens for v25 functional upgrades."""
+    need = max(0, int(amount))
+    cur_key = str(currency or "").strip().lower()
+    if need == 0:
+        return True
+    if cur_key in ("star_shards", "shiny_shard", "shards"):
+        have = get_star_shards(state, world_store=world_store)
+        if have < need:
+            return False
+        set_star_shards(state, have - need, world_store=world_store)
+        return True
+    if cur_key in ("duplication_tokens", "dupe_tokens", "tokens"):
+        return spend_duplication_tokens(state, need)
+    return False
+
+
 def get_awakened_stars_map(state: Any) -> dict[str, int]:
     return _ensure_dict(state, "awakened_stars", alias="awakening_levels")
 

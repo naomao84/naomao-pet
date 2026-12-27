@@ -15,10 +15,12 @@ A world-class, Microsoft 365 / Superhuman-inspired executive email client & AI b
 
 from __future__ import annotations
 
+import datetime
 import hashlib
-from typing import Any, List, Optional
+import time
+from typing import Any, Callable, List, Optional
 
-from PyQt6.QtCore import QPoint, QRect, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QObject, QPoint, QRect, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QGuiApplication, QPainter, QPen
 from PyQt6.QtWidgets import (
     QApplication,
@@ -38,6 +40,98 @@ from PyQt6.QtWidgets import (
 )
 
 from outlook_service import OutlookAIAssistantService, OutlookEmailItem
+
+TOPIC_OUTLOOK_STORY_EVENT = "v25.outlook_story_event"
+_STORY_CHOREOGRAPHY_BY_CATEGORY = {
+    "mail_arrived": "carry_letter",
+    "meeting_soon": "mini_clock_jump",
+}
+
+
+def compute_time_bucket(ts: Optional[float] = None) -> str:
+    """Maps unix timestamp to privacy-safe coarse time bucket."""
+    hour = datetime.datetime.fromtimestamp(time.time() if ts is None else float(ts)).hour
+    if 5 <= hour < 12:
+        return "morning"
+    if 12 <= hour < 14:
+        return "midday"
+    if 14 <= hour < 18:
+        return "afternoon"
+    if 18 <= hour < 22:
+        return "evening"
+    return "late_night"
+
+
+class OutlookStoryDispatcher(QObject):
+    """Privacy-safe Outlook story cue dispatcher (NFR-01: zero subject/body/sender in payload or disk)."""
+
+    story_event_emitted = pyqtSignal(dict)
+    story_choreography_requested = pyqtSignal(str, int)
+    legacy_hud_requested = pyqtSignal(str, int)
+    summary_requested = pyqtSignal()
+
+    def __init__(
+        self,
+        event_bus: Optional[Any] = None,
+        story_mode_enabled: bool = True,
+        on_choreography: Optional[Callable[[str, dict[str, Any]], None]] = None,
+        on_legacy_hud: Optional[Callable[[str, int], None]] = None,
+        parent: Optional[QObject] = None,
+    ) -> None:
+        super().__init__(parent)
+        self._event_bus = event_bus
+        self.story_mode_enabled: bool = bool(story_mode_enabled)
+        self._on_choreography = on_choreography
+        self._on_legacy_hud = on_legacy_hud
+
+    def set_event_bus(self, event_bus: Any) -> None:
+        self._event_bus = event_bus
+
+    def set_story_mode_enabled(self, enabled: bool) -> bool:
+        self.story_mode_enabled = bool(enabled)
+        return self.story_mode_enabled
+
+    def _emit_story(self, category: str, count: int, now_ts: Optional[float] = None) -> dict[str, Any]:
+        ts = float(time.time() if now_ts is None else now_ts)
+        safe_count = max(0, min(999, int(count)))
+        payload: dict[str, Any] = {
+            "category": category,
+            "count": safe_count,
+            "time_bucket": compute_time_bucket(ts),
+            "ts": ts,
+        }
+        if self._event_bus is not None and hasattr(self._event_bus, "publish"):
+            self._event_bus.publish(TOPIC_OUTLOOK_STORY_EVENT, payload)
+        self.story_event_emitted.emit(dict(payload))
+
+        if self.story_mode_enabled:
+            choreography = _STORY_CHOREOGRAPHY_BY_CATEGORY.get(category, "carry_letter")
+            self.story_choreography_requested.emit(choreography, safe_count)
+            if callable(self._on_choreography):
+                try:
+                    self._on_choreography(choreography, dict(payload))
+                except Exception:
+                    pass
+        else:
+            self.legacy_hud_requested.emit(category, safe_count)
+            if callable(self._on_legacy_hud):
+                try:
+                    self._on_legacy_hud(category, safe_count)
+                except Exception:
+                    pass
+        return payload
+
+    def notify_mail_arrived(self, items_or_count: Any, now_ts: Optional[float] = None) -> dict[str, Any]:
+        # Discard all email subject/body/sender immediately; keep only aggregate count (NFR-01).
+        count = len(items_or_count) if isinstance(items_or_count, (list, tuple, set)) else int(items_or_count or 0)
+        return self._emit_story("mail_arrived", count, now_ts=now_ts)
+
+    def notify_meeting_soon(self, meetings_or_count: Any = 1, now_ts: Optional[float] = None) -> dict[str, Any]:
+        count = len(meetings_or_count) if isinstance(meetings_or_count, (list, tuple, set)) else int(meetings_or_count or 0)
+        return self._emit_story("meeting_soon", count, now_ts=now_ts)
+
+    def on_story_cue_clicked(self) -> None:
+        self.summary_requested.emit()
 
 # Executive Midnight Palette
 COLOR_BG_DEEP = "#080c14"       # Deep executive obsidian
@@ -220,11 +314,17 @@ class OutlookHUDDrawer(QWidget):
 
     drawer_closed = pyqtSignal()
     calendar_action_triggered = pyqtSignal(str)
+    story_choreography_requested = pyqtSignal(str, int)
+    outlook_story_event_emitted = pyqtSignal(dict)
+    legacy_hud_requested = pyqtSignal(str, int)
 
     def __init__(
         self,
         service: OutlookAIAssistantService,
         parent: Optional[QWidget] = None,
+        event_bus: Optional[Any] = None,
+        story_mode_enabled: bool = True,
+        on_story_choreography: Optional[Callable[[str, dict[str, Any]], None]] = None,
     ) -> None:
         super().__init__(parent)
         self.service = service
@@ -234,6 +334,19 @@ class OutlookHUDDrawer(QWidget):
         self._filter_tab = "all"
         self._cards: list[EmailCardWidget] = []
         self._drag_pos = QPoint()
+        self._seen_email_ids: set[str] = set()
+        self._seen_meeting_ids: set[str] = set()
+
+        self.story_dispatcher = OutlookStoryDispatcher(
+            event_bus=event_bus,
+            story_mode_enabled=story_mode_enabled,
+            on_choreography=on_story_choreography,
+            parent=self,
+        )
+        self.story_dispatcher.story_event_emitted.connect(self.outlook_story_event_emitted.emit)
+        self.story_dispatcher.story_choreography_requested.connect(self.story_choreography_requested.emit)
+        self.story_dispatcher.legacy_hud_requested.connect(self.legacy_hud_requested.emit)
+        self.story_dispatcher.summary_requested.connect(self.handle_story_cue_click)
 
         self._init_window()
         self._init_ui()
@@ -241,10 +354,43 @@ class OutlookHUDDrawer(QWidget):
 
         if hasattr(self.service, "cached_items") and self.service.cached_items:
             self._current_items = list(self.service.cached_items)
+            self._seen_email_ids = {str(it.id) for it in self._current_items if getattr(it, "id", None)}
+            self._seen_meeting_ids = {
+                str(it.id) for it in self._current_items if getattr(it, "id", None) and getattr(it, "extracted_meeting", None)
+            }
             self._apply_filters()
 
         # Defer Outlook COM inbox refresh so 3D character renders without COM thread contention
         QTimer.singleShot(3500, self.service.refresh_inbox)
+
+    @property
+    def story_mode_enabled(self) -> bool:
+        return self.story_dispatcher.story_mode_enabled
+
+    @story_mode_enabled.setter
+    def story_mode_enabled(self, enabled: bool) -> None:
+        self.story_dispatcher.set_story_mode_enabled(enabled)
+
+    def set_event_bus(self, event_bus: Any) -> None:
+        self.story_dispatcher.set_event_bus(event_bus)
+
+    def set_story_mode_enabled(self, enabled: bool) -> bool:
+        return self.story_dispatcher.set_story_mode_enabled(enabled)
+
+    def notify_mail_arrived(self, items_or_count: Any, now_ts: Optional[float] = None) -> dict[str, Any]:
+        return self.story_dispatcher.notify_mail_arrived(items_or_count, now_ts=now_ts)
+
+    def notify_meeting_soon(self, meetings_or_count: Any = 1, now_ts: Optional[float] = None) -> dict[str, Any]:
+        return self.story_dispatcher.notify_meeting_soon(meetings_or_count, now_ts=now_ts)
+
+    def handle_story_cue_click(self, pet_geo: Optional[QRect] = None) -> None:
+        """Opens the Outlook summary drawer when user clicks the pet story cue."""
+        if pet_geo is not None:
+            self.show_beside_pet(pet_geo)
+        else:
+            self.show()
+            self.raise_()
+            self.activateWindow()
 
     def _init_window(self) -> None:
         self.setWindowFlags(
@@ -909,10 +1055,27 @@ class OutlookHUDDrawer(QWidget):
             self.btn_meeting_toggle.setText("📅 회의 시작")
 
     def _on_emails_updated(self, items: List[OutlookEmailItem], is_live: bool, msg: str) -> None:
+        new_unread = 0
+        new_meetings = 0
+        for it in items:
+            item_id = str(getattr(it, "id", "") or "")
+            if item_id and item_id not in self._seen_email_ids:
+                self._seen_email_ids.add(item_id)
+                if getattr(it, "is_unread", False):
+                    new_unread += 1
+            if item_id and getattr(it, "extracted_meeting", None) and item_id not in self._seen_meeting_ids:
+                self._seen_meeting_ids.add(item_id)
+                new_meetings += 1
+
         self._current_items = items
         live_tag = "실시간 Outlook 연동" if is_live else "보안 캐시 모드"
         self.lbl_status.setText(f"● {live_tag} ({len(items)}건)")
         self._apply_filters()
+
+        if new_unread > 0:
+            self.notify_mail_arrived(new_unread)
+        if new_meetings > 0:
+            self.notify_meeting_soon(new_meetings)
 
     def _on_calendar_registered(self, item_id: str, message: str) -> None:
         self.btn_calendar_reg.setText("✓ 등록 완료!")

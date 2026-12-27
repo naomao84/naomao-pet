@@ -9,7 +9,7 @@ import sys
 import time
 from collections import deque
 from ctypes import wintypes
-from typing import Optional
+from typing import Any, Optional
 
 from PyQt6.QtCore import QObject, QPoint, QRect, QThread, QTimer, Qt, pyqtSignal
 from PyQt6.QtGui import QCursor
@@ -42,6 +42,15 @@ def _configure_win32_ctypes() -> None:
         u32.GetWindowThreadProcessId.restype = wintypes.DWORD
         u32.ClientToScreen.argtypes = [wintypes.HWND, wintypes.LPVOID]
         u32.ClientToScreen.restype = wintypes.BOOL
+        u32.GetForegroundWindow.argtypes = []
+        u32.GetForegroundWindow.restype = wintypes.HWND
+        u32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+        u32.MonitorFromWindow.restype = wintypes.HMONITOR
+        u32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, wintypes.LPVOID]
+        u32.GetMonitorInfoW.restype = wintypes.BOOL
+        dwm = ctypes.windll.dwmapi
+        dwm.DwmGetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD]
+        dwm.DwmGetWindowAttribute.restype = ctypes.c_long
 
         k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
         k32.OpenProcess.restype = wintypes.HANDLE
@@ -346,6 +355,7 @@ class DwmVSyncClock(QThread):
         super().__init__(parent)
         self._stop_requested = False
         self._tick_pending = False
+        self._tick_pending_since = 0.0
 
     def mark_tick_handled(self) -> None:
         self._tick_pending = False
@@ -353,7 +363,8 @@ class DwmVSyncClock(QThread):
     def stop_clock(self) -> None:
         self._stop_requested = True
         self.quit()
-        self.wait(1000)
+        if not self.wait(1000):
+            self.setParent(None)
 
     def run(self) -> None:
         try:
@@ -382,9 +393,108 @@ class DwmVSyncClock(QThread):
                 self.msleep(16)
                 continue
             bad_streak = 0
+            if self._tick_pending and (now - self._tick_pending_since) > 0.5:
+                self._tick_pending = False
             if not self._tick_pending:
                 self._tick_pending = True
+                self._tick_pending_since = now
                 self.vsync_tick.emit()
+
+
+class AnonymousInputCounter:
+    """Privacy-safe 1-second bucket input counter (NFR-01 / REQ-01.1 / REQ-10.2).
+
+    NEVER reads, accepts, logs, or stores key characters, virtual-key strings, or window text.
+    Only aggregates (key_count, click_count, avg_interval_ms) per 1s bucket with < 0.5ms overhead
+    and publishes `v25.input_pulse` on an attached GameEventBus.
+    """
+
+    __slots__ = (
+        "_bucket_sec",
+        "_event_bus",
+        "_bucket_start",
+        "_key_count",
+        "_click_count",
+        "_last_event_ts",
+        "_interval_sum_ms",
+        "_interval_samples",
+    )
+
+    def __init__(self, bucket_sec: float = 1.0, event_bus: Optional[Any] = None) -> None:
+        self._bucket_sec: float = max(0.1, min(60.0, float(bucket_sec)))
+        self._event_bus: Optional[Any] = event_bus
+        self._bucket_start: float = 0.0
+        self._key_count: int = 0
+        self._click_count: int = 0
+        self._last_event_ts: float = 0.0
+        self._interval_sum_ms: float = 0.0
+        self._interval_samples: int = 0
+
+    def attach_event_bus(self, event_bus: Optional[Any]) -> None:
+        self._event_bus = event_bus
+
+    def _record_event_ts(self, ts: float) -> None:
+        if self._bucket_start <= 0.0:
+            self._bucket_start = ts
+        if self._last_event_ts > 0.0:
+            dt_ms = (ts - self._last_event_ts) * 1000.0
+            if 0.0 <= dt_ms <= 60_000.0:
+                self._interval_sum_ms += dt_ms
+                self._interval_samples += 1
+        self._last_event_ts = ts
+
+    def record_key(self, ts: Optional[float] = None) -> None:
+        """Records a single anonymous keystroke rising edge (no key identity accepted)."""
+        now = time.perf_counter() if ts is None else float(ts)
+        self._record_event_ts(now)
+        self._key_count += 1
+
+    def record_click(self, ts: Optional[float] = None) -> None:
+        """Records a single anonymous mouse-click rising edge (no coordinates accepted)."""
+        now = time.perf_counter() if ts is None else float(ts)
+        self._record_event_ts(now)
+        self._click_count += 1
+
+    def flush_bucket(self, now_ts: Optional[float] = None, force: bool = False) -> Optional[dict[str, Any]]:
+        """Flushes the current 1s bucket and emits `v25.input_pulse` if non-empty."""
+        now = time.perf_counter() if now_ts is None else float(now_ts)
+        kc = self._key_count
+        cc = self._click_count
+        if not force and kc <= 0 and cc <= 0:
+            return None
+        if not force and self._bucket_start > 0.0 and (now - self._bucket_start) < self._bucket_sec:
+            return None
+
+        window_sec = self._bucket_sec
+        if self._bucket_start > 0.0 and now > self._bucket_start:
+            window_sec = max(0.1, min(60.0, now - self._bucket_start))
+        avg_ms = round(self._interval_sum_ms / self._interval_samples, 3) if self._interval_samples > 0 else 0.0
+
+        self._key_count = 0
+        self._click_count = 0
+        self._interval_sum_ms = 0.0
+        self._interval_samples = 0
+        self._bucket_start = now
+
+        wall_ts = float(time.time())
+        bucket = {
+            "key_count": kc,
+            "click_count": cc,
+            "avg_interval_ms": avg_ms,
+            "window_sec": round(window_sec, 3),
+            "ts": wall_ts,
+        }
+        if self._event_bus is not None and (kc > 0 or cc > 0) and hasattr(self._event_bus, "publish"):
+            self._event_bus.publish(
+                "v25.input_pulse",
+                {
+                    "clicks": min(5000, cc),
+                    "keys": min(5000, kc),
+                    "window_sec": round(window_sec, 3),
+                    "ts": wall_ts,
+                },
+            )
+        return bucket
 
 
 class GlobalTypingTracker(QWidget):
@@ -403,10 +513,12 @@ class GlobalTypingTracker(QWidget):
         state: AmbientCompanionState,
         pets: Optional[list] = None,
         parent: Optional[QWidget] = None,
+        event_bus: Optional[Any] = None,
     ) -> None:
         super().__init__(parent if isinstance(parent, QWidget) else None)
         self._state = state
         self._pets: list = list(pets or [])
+        self.anon_counter = AnonymousInputCounter(bucket_sec=1.0, event_bus=event_bus)
         self._pending_keys = 0
         self._pending_clicks = 0
         self._sec_bucket = int(time.perf_counter())
@@ -489,6 +601,9 @@ class GlobalTypingTracker(QWidget):
             pass
         self._ghost_hotkey_registered = False
 
+    def attach_event_bus(self, event_bus: Optional[Any]) -> None:
+        self.anon_counter.attach_event_bus(event_bus)
+
     @property
     def last_input_time(self) -> float:
         return self._last_input_ts
@@ -496,6 +611,7 @@ class GlobalTypingTracker(QWidget):
     def _increment_key_edge(self) -> None:
         now = time.perf_counter()
         self._last_input_ts = now
+        self.anon_counter.record_key(now)
         sec = int(now)
         if sec != self._sec_bucket:
             self._sec_bucket = sec
@@ -509,6 +625,7 @@ class GlobalTypingTracker(QWidget):
     def _increment_click_edge(self) -> None:
         now = time.perf_counter()
         self._last_input_ts = now
+        self.anon_counter.record_click(now)
         self._pending_clicks += 1
         self._recent_ts.append(now)
 
@@ -630,6 +747,7 @@ class GlobalTypingTracker(QWidget):
 
     def flush_now(self) -> Optional[dict]:
         now = time.perf_counter()
+        self.anon_counter.flush_bucket(now, force=True)
         dt_flush = max(0.0, min(10.0, now - self._last_flush_ts))
         self._last_flush_ts = now
         while self._recent_ts and (now - self._recent_ts[0]) > 60.0:
@@ -657,7 +775,10 @@ class GlobalTypingTracker(QWidget):
 
         self._last_synced_cpm = live_cpm
         res = self._state.record_activity(keystrokes=dk, clicks=dc, active_seconds=active_sec, live_cpm=live_cpm)
-        self._state.save()
+        now_t = time.perf_counter()
+        if res.get("leveled_up") or res.get("unlocks") or (now_t - getattr(self, "_last_disk_save_t", 0.0)) >= 30.0:
+            self._last_disk_save_t = now_t
+            self._state.save()
         typing_payload = json.dumps(self._state.typing_bonuses(), ensure_ascii=False)
         for p in self._pets:
             if getattr(p, "_web_ready", False):

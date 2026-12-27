@@ -1104,6 +1104,7 @@ class DesktopPetWindow(DesktopPlayfulActionsMixin, QMainWindow):
             time_str=time_str,
             parent=None,
             alarm_id=alarm_id,
+            alarm_manager=self.alarm_manager,
         )
         self._alarm_dialog.snooze_clicked.connect(lambda lbl: self.alarm_manager.snooze_alarm(lbl, 5))
         self._alarm_dialog.acknowledged.connect(self.alarm_manager.acknowledge_alarm)
@@ -2945,10 +2946,13 @@ class DesktopPetWindow(DesktopPlayfulActionsMixin, QMainWindow):
         self._cairn_drop_pos = None
         self._cairn_delivered_cb = None
         if self._active_worker is not None and self._active_worker.isRunning():
-            try:
-                self._active_worker.terminate()
-            except Exception:
-                pass
+            w = self._active_worker
+            for sig in ("response_ready", "error_occurred", "finished"):
+                try:
+                    getattr(w, sig).disconnect()
+                except Exception:
+                    pass
+            w.finished.connect(w.deleteLater)
             self._active_worker = None
         self._state = PetState.IDLE
         if prev_state in {PetState.SPIDER_SWING, PetState.SUPERMAN_FLY, PetState.HIDE_AND_SEEK, PetState.FALLING}:
@@ -3017,7 +3021,7 @@ class DesktopPetWindow(DesktopPlayfulActionsMixin, QMainWindow):
     def _decide_next_autonomous_state(self) -> None:
         if self._is_blocked_by_arena_or_hidden():
             return
-        if getattr(self.rpg_state, "zen_mode", False):
+        if getattr(self.rpg_state, "zen_mode", False) or getattr(self.rpg_state, "work_safe_mode", False):
             self._schedule_next_decision()
             return
         if self._prefs.action_frequency == "off":
@@ -3064,15 +3068,10 @@ class DesktopPetWindow(DesktopPlayfulActionsMixin, QMainWindow):
                     tagged.append(("spider_swing", lambda: self.start_spider_swing(manual=False)))
                 if self._prefs.enable_peek:
                     tagged.append(("hide_and_seek", lambda: self.start_hide_and_seek(manual=False)))
-                if self._prefs.enable_heist and roam_span > 240:
-                    tagged.append(("screen_heist", lambda: self.start_screen_content_heist(manual=False)))
-                    tagged.append(("folder_heist", lambda: self.start_folder_heist_prank(manual=False)))
                 if self._prefs.enable_doodle:
                     tagged.append(("magic_doodle", lambda: self.start_magic_doodle(manual=False)))
                 if self._prefs.enable_superman and roam_span > 260:
                     tagged.append(("superman_fly", lambda: self.start_superman_fly(manual=False)))
-                    tagged.append(("cursor_steal", lambda: self.start_cursor_steal_prank(manual=False)))
-                tagged.append(("taunt_evade", lambda: self.start_mouse_evasion(mode="taunt", manual=False)))
 
                 chosen_fn = self._pop_next_special_action(tagged)
                 if callable(chosen_fn):
@@ -3540,12 +3539,13 @@ class DesktopPetWindow(DesktopPlayfulActionsMixin, QMainWindow):
             min_y = float(avail.top() + 30)
             max_y = float(self._taskbar_floor_y(avail))
 
-            # Mode 2: Distance escape retreat if cursor closes within 160px
+            # Mode 2: Distance escape retreat if cursor closes within 160px (without corner-pinning)
             if dist_c < 160.0:
-                norm_x = dx_c / max(1.0, dist_c)
-                norm_y = dy_c / max(1.0, dist_c)
-                self._evasion_target_x = max(min_x, min(max_x, self._pos_x + norm_x * 240.0))
-                self._evasion_target_y = max(min_y, min(max_y, self._pos_y + norm_y * 240.0))
+                cur_td = math.hypot(self._evasion_target_x - self._pos_x, self._evasion_target_y - self._pos_y)
+                if cur_td < 120.0:
+                    self._evasion_target_x, self._evasion_target_y = self._pick_evasion_escape_target(
+                        min_x, max_x, min_y, max_y, float(cursor.x()), float(cursor.y()), 280.0
+                    )
 
             # Mode 3: Fleeing with periodic taunts
             if now - self._last_taunt_time >= random.uniform(2.6, 3.6):
@@ -4770,10 +4770,10 @@ class DesktopPetWindow(DesktopPlayfulActionsMixin, QMainWindow):
         self._decision_timer.stop()
         self._single_click_timer.stop()
         self._cursor_timer.stop()
-        if hasattr(self, "_startup_fallback_timer"):
-            self._startup_fallback_timer.stop()
-        if hasattr(self, "_farm_sync_timer"):
-            self._farm_sync_timer.stop()
+        for tn in ("_startup_fallback_timer", "_farm_sync_timer", "_hit_timer", "_pc_clean_timer", "_solo_complete_timer"):
+            tm = getattr(self, tn, None)
+            if tm is not None:
+                tm.stop()
         if hasattr(self, "rpg_state"):
             self.rpg_state.save()
         if hasattr(self, "rpg_hub"):
@@ -4870,6 +4870,7 @@ def main() -> int:
     typing_tracker.session_lock_changed.connect(coordinator.perch_controller.set_session_locked)
     typing_tracker.register_ghost_hotkey(ppong_window._prefs.ghost_mode_hotkey)
     coordinator.perch_controller.set_typing_tracker(typing_tracker)
+    coordinator.attach_v25_runtime(typing_tracker)
 
     if os.environ.get("MINIPET_SKIP_STARTUP_REG") != "1":
         set_windows_startup_enabled(bool(ppong_window._prefs.auto_start_windows))
@@ -4890,6 +4891,10 @@ def main() -> int:
         except Exception:
             pass
         for w in (ppong_window, tree_window):
+            try:
+                w.close()
+            except Exception:
+                pass
             if w.tray_icon is not None:
                 w.tray_icon.hide()
         asset_server.stop()

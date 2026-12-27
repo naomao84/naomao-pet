@@ -12,11 +12,15 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import random
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Optional
+
+# Zero-demand guarantee (REQ-05.3 / fun_balance_v25.json zero_demand.cairn_decay_enabled)
+CAIRN_DECAY_ENABLED: bool = False
 
 from PyQt6.QtCore import (
     QObject,
@@ -294,20 +298,14 @@ class WorkdayCairnState:
         return f"퇴근 -{mm}분"
 
     def ensure_current_date(self, now_dt: Optional[datetime] = None) -> bool:
-        """Resets daily stones cleanly when calendar date rolls over with zero penalty to streak."""
+        """Zero-demand date rollover: NEVER decays stones, layers, or streak_days (REQ-05.3)."""
         dt_now = now_dt or datetime.now()
         today = _today_str(dt_now)
         if self.date != today:
             self.streak_days = max(1, self.streak_days)
             self.date = today
             self.clock_in_time = dt_now.strftime("%H:%M")
-            self.stones_placed = 0
-            self.ppong_stones = 0
-            self.tree_stones = 0
-            self.layers = []
-            self.current_layer_pebbles = []
-            self.announced_phases = []
-            self.completed_today = False
+            # Zero-demand guarantee: preserve stones_placed, layers, current_layer_pebbles, and streak_days.
             self.clocked_out_today = False
             self.bonus_claimed_today = False
             self.settled_today = False
@@ -315,6 +313,41 @@ class WorkdayCairnState:
             self.save()
             return True
         return False
+
+    def simulate_absence(self, hours: float, now_dt: Optional[datetime] = None) -> dict[str, Any]:
+        """Simulates returning after `hours` of absence; guarantees zero stone/streak decay."""
+        base_dt = now_dt or datetime.now()
+        future_dt = base_dt + timedelta(hours=max(0.0, float(hours)))
+        stones_before = self.stones_placed
+        layers_before = len(self.layers)
+        streak_before = self.streak_days
+        self.ensure_current_date(future_dt)
+        return {
+            "hours_absent": round(max(0.0, float(hours)), 2),
+            "cairn_decay_enabled": False,
+            "stones_before": stones_before,
+            "stones_after": self.stones_placed,
+            "layers_before": layers_before,
+            "layers_after": len(self.layers),
+            "streak_before": streak_before,
+            "streak_after": self.streak_days,
+            "zero_loss": (
+                self.stones_placed == stones_before
+                and len(self.layers) == layers_before
+                and self.streak_days == streak_before
+            ),
+        }
+
+    def apply_auto_cairn_stack(self, stack_count: int, now_dt: Optional[datetime] = None) -> int:
+        """Stacks idle cairn stones automatically from `auto_cairn_stacker` functional upgrade."""
+        n = max(0, int(stack_count))
+        added = 0
+        for _ in range(n):
+            if self.stones_placed >= self.target_stones:
+                break
+            self.add_stone(builder_id="auto_cairn_stacker", now_dt=now_dt)
+            added += 1
+        return added
 
     def _make_completed_layer_record(self, layer_idx: int, builder_id: str, dt_now: datetime) -> dict[str, Any]:
         is_capstone = layer_idx == (self.target_layers - 1)
@@ -352,43 +385,44 @@ class WorkdayCairnState:
                 self.last_completed_date = str(raw.get("last_completed_date", ""))
                 self.streak_days = max(1, int(raw.get("streak_days", 1)))
                 self.total_completions = max(0, int(raw.get("total_completions", max(0, self.streak_days - 1))))
-                if raw.get("date") == today:
-                    self.date = today
-                    self.clock_in_time = str(raw.get("clock_in_time") or dt_now.strftime("%H:%M"))
-                    self.target_layers = max(1, int(raw.get("target_layers", self.target_layers)))
-                    self.stones_per_layer = max(2, int(raw.get("stones_per_layer", self.stones_per_layer)))
-                    self.target_stones = self.target_layers * self.stones_per_layer
-                    self.start_hour = int(raw.get("start_hour", self.start_hour))
-                    self.start_minute = int(raw.get("start_minute", self.start_minute))
-                    self.target_hour = int(raw.get("target_hour", self.target_hour))
-                    self.target_minute = int(raw.get("target_minute", self.target_minute))
-                    self.stones_placed = max(0, min(self.target_stones, int(raw.get("stones_placed", 0))))
-                    self.ppong_stones = max(0, int(raw.get("ppong_stones", (self.stones_placed + 1) // 2)))
-                    self.tree_stones = max(0, int(raw.get("tree_stones", self.stones_placed // 2)))
-                    self.layers = list(raw.get("layers", []))[: self.completed_layers]
-                    while len(self.layers) < self.completed_layers:
-                        self.layers.append(self._make_completed_layer_record(len(self.layers), "ppong", dt_now))
-                    expected_pebs = 0 if self.completed_layers >= self.target_layers else (self.stones_placed % self.stones_per_layer)
-                    self.current_layer_pebbles = list(raw.get("current_layer_pebbles", []))[:expected_pebs]
-                    while len(self.current_layer_pebbles) < expected_pebs:
-                        idx = len(self.current_layer_pebbles)
-                        self.current_layer_pebbles.append({
-                            "index": idx + 1,
-                            "palette_idx": idx % len(STONE_PALETTES),
-                            "shape_seed": random.randint(1, 99999),
-                            "builder_id": "ppong",
-                            "placed_at": dt_now.strftime("%H:%M:%S"),
-                        })
-                    self.announced_phases = list(raw.get("announced_phases", []))
-                    self.completed_today = self.stones_placed >= self.target_stones
-                    self.clocked_out_today = bool(raw.get("clocked_out_today", False))
-                    self.bonus_claimed_today = bool(raw.get("bonus_claimed_today", False))
-                    self.settled_today = bool(raw.get("settled_today", False))
-                    self.focus_energy_today = max(0, int(raw.get("focus_energy_today", 0)))
-                    self.schema_version = 3
-                    return
-                # Date rolled over from previous session — zero negative penalty: preserve streak_days
-                self.streak_days = max(1, self.streak_days)
+                # Zero-demand load: preserve stones, layers, and streak across multi-day absence!
+                same_day = raw.get("date") == today
+                self.date = today
+                self.clock_in_time = str(raw.get("clock_in_time") or dt_now.strftime("%H:%M")) if same_day else dt_now.strftime("%H:%M")
+                self.target_layers = max(1, int(raw.get("target_layers", self.target_layers)))
+                self.stones_per_layer = max(2, int(raw.get("stones_per_layer", self.stones_per_layer)))
+                self.target_stones = self.target_layers * self.stones_per_layer
+                self.start_hour = int(raw.get("start_hour", self.start_hour))
+                self.start_minute = int(raw.get("start_minute", self.start_minute))
+                self.target_hour = int(raw.get("target_hour", self.target_hour))
+                self.target_minute = int(raw.get("target_minute", self.target_minute))
+                self.stones_placed = max(0, min(self.target_stones, int(raw.get("stones_placed", 0))))
+                self.ppong_stones = max(0, int(raw.get("ppong_stones", (self.stones_placed + 1) // 2)))
+                self.tree_stones = max(0, int(raw.get("tree_stones", self.stones_placed // 2)))
+                self.layers = list(raw.get("layers", []))[: self.completed_layers]
+                while len(self.layers) < self.completed_layers:
+                    self.layers.append(self._make_completed_layer_record(len(self.layers), "ppong", dt_now))
+                expected_pebs = 0 if self.completed_layers >= self.target_layers else (self.stones_placed % self.stones_per_layer)
+                self.current_layer_pebbles = list(raw.get("current_layer_pebbles", []))[:expected_pebs]
+                while len(self.current_layer_pebbles) < expected_pebs:
+                    idx = len(self.current_layer_pebbles)
+                    self.current_layer_pebbles.append({
+                        "index": idx + 1,
+                        "palette_idx": idx % len(STONE_PALETTES),
+                        "shape_seed": random.randint(1, 99999),
+                        "builder_id": "ppong",
+                        "placed_at": dt_now.strftime("%H:%M:%S"),
+                    })
+                self.announced_phases = list(raw.get("announced_phases", []))
+                self.completed_today = self.stones_placed >= self.target_stones
+                self.clocked_out_today = bool(raw.get("clocked_out_today", False)) if same_day else False
+                self.bonus_claimed_today = bool(raw.get("bonus_claimed_today", False)) if same_day else False
+                self.settled_today = bool(raw.get("settled_today", False)) if same_day else False
+                self.focus_energy_today = max(0, int(raw.get("focus_energy_today", 0))) if same_day else 0
+                self.schema_version = 3
+                if not same_day:
+                    self.save()
+                return
             except Exception:
                 pass
         self.date = today
@@ -437,7 +471,9 @@ class WorkdayCairnState:
                 "settled_today": self.settled_today,
                 "focus_energy_today": self.focus_energy_today,
             }
-            self.save_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+            tmp_path = self.save_path.with_suffix(".json.tmp")
+            tmp_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp_path, self.save_path)
         except Exception:
             pass
 

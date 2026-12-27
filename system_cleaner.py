@@ -16,6 +16,11 @@ import time
 from pathlib import Path
 from typing import Dict, Any
 
+# REQ-06.2: Explicitly isolated under Settings > Advanced Tools (never top-level menu/hub)
+UI_ENTRY_PATH = "설정 > 고급 도구"
+UI_ENTRY_PATH_EN = "Settings > Advanced Tools"
+IS_TOP_LEVEL_TOOL = False
+
 
 class MEMORYSTATUSEX(ctypes.Structure):
     _fields_ = [
@@ -232,7 +237,15 @@ def clean_pc_environment(include_webengine: bool = False) -> Dict[str, Any]:
     }
 
 
+def run_advanced_pc_cleanup(include_webengine: bool = False) -> Dict[str, Any]:
+    """Entry point reserved strictly for 'Settings > Advanced Tools' (설정 > 고급 도구)."""
+    result = clean_pc_environment(include_webengine=include_webengine)
+    result["entry_path"] = UI_ENTRY_PATH
+    result["entry_path_en"] = UI_ENTRY_PATH_EN
+    return result
+
+
 if __name__ == "__main__":
-    result = clean_pc_environment()
+    result = run_advanced_pc_cleanup()
     print("PC Clean Result:", result)
 

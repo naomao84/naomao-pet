@@ -36,7 +36,7 @@ def _pump(ms: int) -> None:
         time.sleep(0.015)
 
 
-def _eval_js(pet, js_expr: str, timeout_ms: int = 4500):
+def _eval_js(pet, js_expr: str, timeout_ms: int = 15000):
     box = {"done": False, "val": None}
     loop = QEventLoop()
 
@@ -282,14 +282,13 @@ def main() -> int:
         try:
             subprocess.run(
                 [
-                    "wmic",
-                    "process",
-                    "where",
-                    f"ParentProcessId={os.getpid()} and Name='QtWebEngineProcess.exe'",
-                    "delete",
+                    "powershell",
+                    "-NoProfile",
+                    "-Command",
+                    f"Get-CimInstance Win32_Process -Filter \"ParentProcessId={os.getpid()} AND Name='QtWebEngineProcess.exe'\" | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}",
                 ],
                 capture_output=True,
-                timeout=3,
+                timeout=4,
             )
         except Exception:
             pass

@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import random
+import shutil
 import sys
 import time
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, Union
 
 from PyQt6.QtCore import QObject, QPoint, QRect, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QBrush, QColor, QGuiApplication, QLinearGradient, QPainter, QPen
@@ -28,6 +31,31 @@ from ui.components.popup_shell import UnifiedPopupShell, WalletSnapshot
 
 DIORAMA_STATE_FILENAME = "diorama_state.json"
 MAX_PLACED_DIORAMA_ITEMS = 4
+POSTERS_DIR = Path(__file__).resolve().parent / "assets" / "posters"
+MAX_POSTER_BYTES = 10 * 1024 * 1024  # 10 MB
+_PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+_JPG_MAGIC = b"\xff\xd8\xff"
+
+
+def _validate_poster_image(image_path: Union[str, Path]) -> tuple[bytes, str]:
+    """Validates local PNG/JPG poster image by magic bytes and size (REQ-09.1, NFR-02)."""
+    raw_str = str(image_path or "").strip()
+    if not raw_str or raw_str.lower().startswith(("http://", "https://", "ftp://", "data:")):
+        raise ValueError("외부 URL 포스터는 허용되지 않아요. 로컬 PNG/JPG 파일만 선택해 주세요.")
+    src = Path(raw_str)
+    if not src.exists() or not src.is_file():
+        raise ValueError(f"포스터 이미지 파일을 찾을 수 없어요: {src}")
+    size = src.stat().st_size
+    if size <= 0:
+        raise ValueError("빈 이미지 파일은 포스터로 적용할 수 없어요.")
+    if size > MAX_POSTER_BYTES:
+        raise ValueError(f"포스터 파일 크기가 너무 커요 ({size} bytes > {MAX_POSTER_BYTES} bytes).")
+    data = src.read_bytes()
+    if data.startswith(_PNG_MAGIC):
+        return data, "png"
+    if data.startswith(_JPG_MAGIC):
+        return data, "jpg"
+    raise ValueError("PNG 또는 JPG 형식의 로컬 이미지만 포스터로 적용할 수 있어요.")
 
 DIORAMA_CATALOG: dict[str, dict[str, Any]] = {
     "plush_cushion": {
@@ -115,6 +143,8 @@ class DioramaStateStore:
         self.unlocked_items: list[str] = ["plush_cushion"]
         self.placed_items: list[str] = ["plush_cushion"]
         self.interaction_counts: dict[str, int] = {}
+        self.poster_asset_url: Optional[str] = None
+        self.poster_hash: str = ""
         self.load()
 
     def is_unlocked(self, item_id: str) -> bool:
@@ -181,18 +211,49 @@ class DioramaStateStore:
             self.interaction_counts[item_id] = int(self.interaction_counts.get(item_id, 0)) + 1
             self.save()
 
+    def apply_custom_poster(
+        self,
+        image_path: Union[str, Path],
+        posters_dir: Optional[Path] = None,
+    ) -> str:
+        """Validates local PNG/JPG, caches by SHA-256 under assets/posters/, and persists URL."""
+        data, ext = _validate_poster_image(image_path)
+        sha256_hex = hashlib.sha256(data).hexdigest()
+        target_dir = Path(posters_dir) if posters_dir is not None else POSTERS_DIR
+        target_dir.mkdir(parents=True, exist_ok=True)
+        filename = f"poster_{sha256_hex[:16]}.{ext}"
+        dest = target_dir / filename
+        if not dest.exists() or dest.stat().st_size != len(data):
+            dest.write_bytes(data)
+        self.poster_hash = sha256_hex
+        self.poster_asset_url = f"/assets/posters/{filename}"
+        self.save()
+        return self.poster_asset_url
+
+    def get_poster_asset_url(self) -> Optional[str]:
+        return self.poster_asset_url
+
+    def clear_custom_poster(self) -> None:
+        self.poster_asset_url = None
+        self.poster_hash = ""
+        self.save()
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "schema_version": self.schema_version,
             "unlocked_items": list(self.unlocked_items),
             "placed_items": list(self.placed_items),
             "interaction_counts": dict(self.interaction_counts),
+            "poster_asset_url": self.poster_asset_url,
+            "poster_hash": self.poster_hash,
         }
 
     def save(self) -> None:
         try:
             self.data_dir.mkdir(parents=True, exist_ok=True)
-            self.save_path.write_text(json.dumps(self.to_dict(), indent=2, ensure_ascii=False), encoding="utf-8")
+            tmp_path = self.save_path.with_suffix(".json.tmp")
+            tmp_path.write_text(json.dumps(self.to_dict(), indent=2, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp_path, self.save_path)
         except Exception as exc:
             sys.stderr.write(f"[DioramaState] Save error: {exc}\n")
 
@@ -208,6 +269,13 @@ class DioramaStateStore:
                 self.placed_items = [str(k) for k in raw["placed_items"] if k in self.unlocked_items][:MAX_PLACED_DIORAMA_ITEMS]
             if isinstance(raw.get("interaction_counts"), dict):
                 self.interaction_counts = {str(k): max(0, int(v)) for k, v in raw["interaction_counts"].items() if k in DIORAMA_CATALOG}
+            raw_poster = raw.get("poster_asset_url")
+            if isinstance(raw_poster, str) and raw_poster.startswith("/assets/posters/") and ".." not in raw_poster:
+                self.poster_asset_url = raw_poster
+                self.poster_hash = str(raw.get("poster_hash") or "")
+            else:
+                self.poster_asset_url = None
+                self.poster_hash = ""
         except Exception as exc:
             sys.stderr.write(f"[DioramaState] Load error: {exc}\n")
 
@@ -270,6 +338,32 @@ class DioramaController(QObject):
             f"if (typeof window.syncDioramaState === 'function') window.syncDioramaState({payload}); "
             f"if (typeof window.setPersonalityVisual === 'function') window.setPersonalityVisual({json.dumps(persona)});"
         )
+        if self.store.poster_asset_url:
+            poster_js = json.dumps(self.store.poster_asset_url, ensure_ascii=False)
+            p._run_js(
+                f"if (typeof window.setPosterImage === 'function') window.setPosterImage({poster_js}, true);"
+            )
+
+    def apply_custom_poster(
+        self,
+        image_path: Union[str, Path],
+        posters_dir: Optional[Path] = None,
+    ) -> str:
+        """Applies and persists a local custom poster image on the 3D corner frame."""
+        url = self.store.apply_custom_poster(image_path, posters_dir=posters_dir)
+        self.sync_to_js()
+        self.state_changed.emit()
+        return url
+
+    def get_poster_asset_url(self) -> Optional[str]:
+        return self.store.get_poster_asset_url()
+
+    def clear_custom_poster(self) -> None:
+        self.store.clear_custom_poster()
+        p = self.ppong_win
+        if p is not None and getattr(p, "_web_ready", False):
+            p._run_js("if (typeof window.setPosterImage === 'function') window.setPosterImage('', false);")
+        self.state_changed.emit()
 
     def unlock_item(self, item_id: str, currency: str = "blueprints") -> tuple[bool, str]:
         ok, msg = self.store.unlock_item(item_id, currency=currency, world_store=self.world_store)

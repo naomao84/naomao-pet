@@ -402,6 +402,59 @@ class DesktopPlayfulActionsMixin:
             self.trigger_3d_action("Idle")
             self._schedule_next_decision(1800, 3400)
 
+    def _pick_evasion_escape_target(
+        self,
+        min_x: float,
+        max_x: float,
+        min_y: float,
+        max_y: float,
+        cursor_x: float,
+        cursor_y: float,
+        escape_dist: float,
+    ) -> tuple[float, float]:
+        """Computes an evasion target that slides out of screen corners/edges instead of pinning in place."""
+        pet_c = self.frameGeometry().center()
+        dx = float(pet_c.x() - cursor_x)
+        dy = float(pet_c.y() - cursor_y)
+        dist = max(1.0, math.hypot(dx, dy))
+        nx, ny = dx / dist, dy / dist
+
+        raw_tx = max(min_x, min(max_x, self._pos_x + nx * escape_dist))
+        raw_ty = max(min_y, min(max_y, self._pos_y + ny * escape_dist))
+        if math.hypot(raw_tx - self._pos_x, raw_ty - self._pos_y) >= 140.0:
+            return raw_tx, raw_ty
+
+        # Wall/corner blocked: evaluate orthogonal slides & opposite interior points
+        span_x = max(0.0, max_x - min_x)
+        span_y = max(0.0, max_y - min_y)
+        mid_x = min_x + span_x * 0.5
+        mid_y = min_y + span_y * 0.5
+        candidates = [
+            (max(min_x, min(max_x, self._pos_x - nx * escape_dist)), raw_ty),
+            (raw_tx, max(min_y, min(max_y, self._pos_y - ny * escape_dist))),
+            (max(min_x, min(max_x, self._pos_x - ny * escape_dist)), max(min_y, min(max_y, self._pos_y + nx * escape_dist))),
+            (max(min_x, min(max_x, self._pos_x + ny * escape_dist)), max(min_y, min(max_y, self._pos_y - nx * escape_dist))),
+            (min_x + span_x * 0.25, max_y),
+            (min_x + span_x * 0.75, max_y),
+            (mid_x, mid_y),
+            (min_x, min_y),
+            (max_x, min_y),
+        ]
+        win_half_w = float(getattr(self, "WINDOW_W", 440)) * 0.5
+        win_half_h = float(getattr(self, "WINDOW_H", 560)) * 0.5
+        best = (mid_x, mid_y)
+        best_score = -1.0
+        for cx, cy in candidates:
+            move_d = math.hypot(cx - self._pos_x, cy - self._pos_y)
+            if move_d < 140.0:
+                continue
+            cur_d = math.hypot((cx + win_half_w) - cursor_x, (cy + win_half_h) - cursor_y)
+            score = cur_d + min(move_d, 360.0) * 0.35
+            if score > best_score:
+                best_score = score
+                best = (cx, cy)
+        return best
+
     def start_mouse_evasion(
         self, mode: str = "velocity", custom_taunt: Optional[str] = None, manual: bool = False
     ) -> None:
@@ -418,6 +471,8 @@ class DesktopPlayfulActionsMixin:
         self._last_special_action_time = time.perf_counter()
         self._next_special_cooldown_sec = self._roll_next_special_cooldown()
 
+        self._pos_x = float(self.x())
+        self._pos_y = float(self.y())
         self._evasion_mode = mode
         self._state = PetState.EVADING
         self._evasion_start_time = time.perf_counter()
@@ -429,10 +484,6 @@ class DesktopPlayfulActionsMixin:
         self._last_evasion_trigger_time = time.perf_counter()
 
         cursor = QCursor.pos()
-        pet_c = self.frameGeometry().center()
-        dx = float(pet_c.x() - cursor.x())
-        dy = float(pet_c.y() - cursor.y())
-        dist = max(1.0, math.hypot(dx, dy))
         escape_dist = random.uniform(480.0, 780.0)
 
         avail = self._current_available_geometry()
@@ -441,8 +492,9 @@ class DesktopPlayfulActionsMixin:
         min_y = float(avail.top() + 30)
         max_y = float(max(min_y, self._taskbar_floor_y(avail)))
 
-        self._evasion_target_x = max(min_x, min(max_x, self._pos_x + (dx / dist) * escape_dist))
-        self._evasion_target_y = max(min_y, min(max_y, self._pos_y + (dy / dist) * escape_dist))
+        self._evasion_target_x, self._evasion_target_y = self._pick_evasion_escape_target(
+            min_x, max_x, min_y, max_y, float(cursor.x()), float(cursor.y()), escape_dist
+        )
         edx0 = self._evasion_target_x - self._pos_x
         edy0 = self._evasion_target_y - self._pos_y
         scale_mult = max(0.55, min(1.22, 0.50 + self._scale_factor * 0.72))

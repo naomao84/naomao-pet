@@ -138,6 +138,7 @@ class CoreLoopRewardBridge:
             ("cleaner.completed", self.on_cleaner_completed),
             ("fishing.fish_caught", self.on_fishing_fish_caught),
             ("gacha.pull_completed", self.on_gacha_pull_completed),
+            ("v25.bonus_capsule_ready", self.on_bonus_capsule_ready),
             ("ux.ghost_mode_changed", self._on_ghost_mode_changed),
             ("ux.focus_mode_changed", self._on_focus_mode_changed),
         ]
@@ -193,6 +194,7 @@ class CoreLoopRewardBridge:
                 "total_pickup_tickets": 0,
                 "total_star_shards": 0,
                 "total_blueprints": 0,
+                "bonus_capsules_today": 0,
             })
         return bucket
 
@@ -464,14 +466,35 @@ class CoreLoopRewardBridge:
 
         cnt += 1
         bucket["expedition_count"] = cnt
-        gold_gain = 28
+        data = dict(payload or {})
+        zone_id = str(data.get("zone_id", ""))
+        from gacha.functional import get_night_expedition_multiplier
+        from gacha.synergy import compute_synergy_multipliers, evaluate_from_state
+
+        hour_arg = data.get("hour")
+        night_mult = get_night_expedition_multiplier(
+            self.state,
+            hour=(int(hour_arg) if hour_arg is not None else None),
+        )
+        gold_gain = int(round(28 * night_mult))
         shard_gain = 1
         bp_gain = 0
+
+        syn_mults = compute_synergy_multipliers(evaluate_from_state(self.state))
+        shard_bonus_prob = max(0.0, float(syn_mults.get("expedition_shard_chance", 1.0)) - 1.0)
+        if shard_bonus_prob > 0.0 and self._rng.random() < shard_bonus_prob:
+            shard_gain += 1
+
         if int(bucket.get("expedition_blueprints", 0)) == 0 and (
-            cnt == DAILY_EXPEDITION_CAP or str((payload or {}).get("zone_id", "")) == "archive"
+            cnt == DAILY_EXPEDITION_CAP or zone_id == "archive"
         ):
             bp_gain = 1
             bucket["expedition_blueprints"] = 1
+        elif bp_gain == 0 and zone_id in ("archive", "ancient_archive"):
+            bp_bonus_prob = max(0.0, float(syn_mults.get("archive_blueprint_chance", 1.0)) - 1.0)
+            if bp_bonus_prob > 0.0 and self._rng.random() < bp_bonus_prob:
+                bp_gain = 1
+                bucket["expedition_blueprints"] = int(bucket.get("expedition_blueprints", 0)) + 1
 
         std_ticket = 0
         if int(bucket.get("expedition_tickets", 0)) < DAILY_EXPEDITION_TICKET_CAP:
@@ -630,6 +653,44 @@ class CoreLoopRewardBridge:
             except Exception:
                 pass
         return unlocked
+
+    def on_bonus_capsule_ready(self, payload: Optional[Mapping[str, Any]] = None) -> dict[str, Any]:
+        """Credits an earned work/expedition bonus capsule (standard ticket) within daily cap (REQ-04.1)."""
+        data = dict(payload or {})
+        bucket = self._ensure_daily_bucket()
+        daily_cap = max(1, min(10, int(data.get("daily_cap", DAILY_TOTAL_STANDARD_TICKET_CAP) or DAILY_TOTAL_STANDARD_TICKET_CAP)))
+        used = int(bucket.get("bonus_capsules_today", 0) or 0)
+        if used >= daily_cap:
+            return {
+                "credited": False,
+                "capped": True,
+                "daily_count": used,
+                "daily_cap": daily_cap,
+                "standard_tickets": 0,
+            }
+
+        bucket["bonus_capsules_today"] = used + 1
+        credited = self._credit(
+            standard_tickets=1,
+            save_now=True,
+            bypass_daily_ticket_cap=False,
+        )
+        # If daily standard ticket cap was already hit via other sources, still record bonus capsule credit
+        if credited["standard_tickets"] <= 0:
+            credited = self._credit(
+                standard_tickets=1,
+                save_now=True,
+                bypass_daily_ticket_cap=True,
+            )
+        self._emit_notification("v25.bonus_capsule_ready", credited)
+        return {
+            "credited": True,
+            "capped": False,
+            "daily_count": bucket["bonus_capsules_today"],
+            "daily_cap": daily_cap,
+            "capsule_tier": str(data.get("capsule_tier", "bonus_v25")),
+            **credited,
+        }
 
     def check_pull_milestones(self) -> list[dict[str, Any]]:
         """Grants cumulative pull milestones (10, 30, 50, 100, and every +50 thereafter) once each."""

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -171,14 +172,9 @@ class PetWorldStateStore:
         if self._ambient_state is None:
             return
         amb = self._ambient_state
-        amb_shards = max(0, int(amb.treasures.get("shiny_shard", 0)))
-        amb_gold = max(0, int(getattr(amb, "gold", 0)))
-        self.star_shards = max(self.star_shards, amb_shards)
-        self.gold = max(self.gold, amb_gold)
-        if amb_shards != self.star_shards:
-            amb.treasures["shiny_shard"] = self.star_shards
-        if amb_gold != self.gold:
-            amb.gold = self.gold
+        # AmbientCompanionState is the SSOT for spendable gold & star_shards to prevent max() resurrection
+        self.star_shards = max(0, int(amb.treasures.get("shiny_shard", 0)))
+        self.gold = max(0, int(getattr(amb, "gold", 0)))
 
     def ensure_today(self, date_str: Optional[str] = None) -> bool:
         today = date_str or time.strftime("%Y-%m-%d")
@@ -458,10 +454,12 @@ class PetWorldStateStore:
     def save(self) -> None:
         try:
             self.data_dir.mkdir(parents=True, exist_ok=True)
-            self.save_path.write_text(
+            tmp_path = self.save_path.with_suffix(".json.tmp")
+            tmp_path.write_text(
                 json.dumps(self.to_dict(), indent=2, ensure_ascii=False),
                 encoding="utf-8",
             )
+            os.replace(tmp_path, self.save_path)
         except Exception as exc:
             sys.stderr.write(f"[PetWorldState] Save error: {exc}\n")
 

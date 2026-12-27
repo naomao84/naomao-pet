@@ -125,7 +125,42 @@ def set_windows_startup_enabled(enabled: bool) -> bool:
 
 
 class _QuietAssetHandler(SimpleHTTPRequestHandler):
-    """Serves index.html, vendor modules, and fonts over 127.0.0.1 with smart caching."""
+    """Serves allowlisted static web assets over 127.0.0.1 with strict path & CORS guards."""
+
+    _ALLOW_EXACT = {
+        "/",
+        "/index.html",
+        "/cairn_3d.html",
+        "/alarm_3d.html",
+        "/camp_props_manager.js",
+        "/diorama_manager.js",
+        "/cairn_3d_manager.js",
+        "/solo_play.js",
+    }
+    _ALLOW_PREFIXES = ("/vendor/", "/assets/")
+
+    def _is_allowed_path(self) -> bool:
+        req_path = (getattr(self, "path", "") or "").split("?", 1)[0]
+        if ".." in req_path or "\\" in req_path:
+            return False
+        low = req_path.lower()
+        if low in self._ALLOW_EXACT:
+            return True
+        if any(low.startswith(p) for p in self._ALLOW_PREFIXES):
+            return not low.endswith("/")
+        return False
+
+    def do_GET(self) -> None:  # noqa: N802
+        if not self._is_allowed_path():
+            self.send_error(403, "Forbidden")
+            return
+        super().do_GET()
+
+    def do_HEAD(self) -> None:  # noqa: N802
+        if not self._is_allowed_path():
+            self.send_error(403, "Forbidden")
+            return
+        super().do_HEAD()
 
     def end_headers(self) -> None:
         req_path = (getattr(self, "path", "") or "").split("?", 1)[0].lower()
@@ -133,7 +168,9 @@ class _QuietAssetHandler(SimpleHTTPRequestHandler):
             self.send_header("Cache-Control", "public, max-age=86400")
         else:
             self.send_header("Cache-Control", "no-store, must-revalidate")
-        self.send_header("Access-Control-Allow-Origin", "*")
+        port = getattr(getattr(self, "server", None), "server_address", (None, 0))[1]
+        origin = f"http://127.0.0.1:{port}" if port else "http://127.0.0.1"
+        self.send_header("Access-Control-Allow-Origin", origin)
         super().end_headers()
 
     def log_message(self, format: str, *args) -> None:  # noqa: A002

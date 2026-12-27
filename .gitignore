@@ -69,4 +69,5 @@ pet_ambient_save.json
 pet_world_state.json
 diorama_state.json
 pet_alarms.json
+pet_config.json
 _legacy_archive/

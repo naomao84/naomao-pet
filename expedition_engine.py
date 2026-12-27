@@ -479,7 +479,7 @@ class ExpeditionPopupWidget(UnifiedPopupShell):
         # 3 Horizontal Mission Cards (Level 1/2 Elevated Slots + 42px Emerald 출발 Bevel Button)
         zone_accents = {
             "misty_pantry": ("☕ 카페인 · 간식", "#FBBF24"),
-            "blueprint_archive": ("📜 설계도↑ · 기록가", "#38BDF8"),
+            "ancient_archive": ("📜 설계도↑ · 기록가", "#38BDF8"),
             "clockout_forest": ("✨ 성격XP↑ · 칼퇴", "#34D399"),
         }
         for zid, zinfo in EXPEDITION_ZONES.items():

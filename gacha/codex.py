@@ -439,6 +439,71 @@ class CollectionCodexService:
             "hint": picked["hint"],
         }
 
+    def get_rare_visitor_codex(self, ambient_state: Any) -> list[dict[str, Any]]:
+        """Returns codex entries for the 6+ v25 rare/hybrid visitor variants persisted on state."""
+        from ambient.visitor_ecosystem import RARE_VISITOR_VARIANTS
+
+        unlocked = _get_attr(ambient_state, "unlocked_rare_visitors", {}) or {}
+        if not isinstance(unlocked, dict):
+            unlocked = {}
+        entries: list[dict[str, Any]] = []
+        for vid, spec in RARE_VISITOR_VARIANTS.items():
+            rec = unlocked.get(vid) if isinstance(unlocked.get(vid), dict) else None
+            is_unlocked = rec is not None and int(rec.get("count", 0) or 0) > 0
+            entries.append({
+                "id": vid,
+                "name": spec["name"],
+                "display_name": spec["name"] if is_unlocked else "???",
+                "icon": spec["icon"] if is_unlocked else "?",
+                "visitor_file": spec["visitor_file"],
+                "rarity": spec["rarity"],
+                "required_hat": spec["required_hat"],
+                "required_prop": spec["required_prop"],
+                "locked": not is_unlocked,
+                "count": int(rec.get("count", 0)) if is_unlocked else 0,
+                "first_seen": str(rec.get("first_seen", "")) if is_unlocked else "",
+            })
+        return entries
+
+    def record_rare_visitor_unlock(
+        self,
+        ambient_state: Any,
+        variant_id: str,
+        variant_meta: Optional[dict[str, Any]] = None,
+    ) -> dict[str, Any]:
+        """Persists a discovered rare/hybrid visitor variant in ambient_state.unlocked_rare_visitors."""
+        from ambient.visitor_ecosystem import RARE_VISITOR_VARIANTS
+
+        vid = str(variant_id or "").strip()
+        spec = RARE_VISITOR_VARIANTS.get(vid) or (variant_meta or {})
+        unlocked = _get_attr(ambient_state, "unlocked_rare_visitors", None)
+        if not isinstance(unlocked, dict):
+            unlocked = {}
+            if isinstance(ambient_state, dict):
+                ambient_state["unlocked_rare_visitors"] = unlocked
+            elif ambient_state is not None:
+                setattr(ambient_state, "unlocked_rare_visitors", unlocked)
+        prev = unlocked.get(vid)
+        cnt = int(prev.get("count", 0)) + 1 if isinstance(prev, dict) else 1
+        first_seen = (
+            str(prev.get("first_seen", ""))
+            if isinstance(prev, dict) and prev.get("first_seen")
+            else time.strftime("%Y-%m-%d")
+        )
+        entry = {
+            "id": vid,
+            "name": str(spec.get("name", vid)),
+            "icon": str(spec.get("icon", "✨")),
+            "visitor_file": str(spec.get("visitor_file", "")),
+            "rarity": str(spec.get("rarity", "Rare")),
+            "count": cnt,
+            "first_seen": first_seen,
+        }
+        unlocked[vid] = entry
+        if hasattr(ambient_state, "save"):
+            ambient_state.save()
+        return entry
+
 
 _DEFAULT_CODEX_SERVICE = CollectionCodexService()
 
